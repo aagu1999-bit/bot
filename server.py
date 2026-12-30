@@ -114,26 +114,34 @@ def load_credentials() -> str:
     """Returns where the active credentials came from: 'file', 'env', or ''."""
     src = ""
     u, p, s = os.environ.get("TL_USERNAME", ""), os.environ.get("TL_PASSWORD", ""), os.environ.get("TL_SERVER", "")
+    at, rt, aid = "", "", 0
     if u and p and s:
         src = "env"
     if CREDS_FILE.exists():
         try:
             d = json.loads(CREDS_FILE.read_text())
-            if d.get("username") and d.get("password") and d.get("server"):
-                u, p, s = d["username"], d["password"], d["server"]
+            if (d.get("username") and d.get("password") and d.get("server")) or \
+               (d.get("access_token") and d.get("refresh_token")):
+                u, p, s = d.get("username", ""), d.get("password", ""), d.get("server", "")
+                at, rt = d.get("access_token", ""), d.get("refresh_token", "")
+                aid = int(d.get("account_id") or 0)
                 if d.get("environment"):
                     bot_config.environment = d["environment"]
                 src = "file"
         except Exception as e:
             logger.error(f"credentials.json unreadable: {e}")
     bot_config.username, bot_config.password, bot_config.server = u, p, s
+    bot_config.access_token, bot_config.refresh_token, bot_config.account_id = at, rt, aid
     return src
 
 
-def save_credentials(username: str, password: str, server: str, environment: str) -> None:
+def save_credentials(username: str, password: str, server: str, environment: str,
+                     access_token: str = "", refresh_token: str = "", account_id: int = 0) -> None:
     tmp = CREDS_FILE.with_name(CREDS_FILE.name + ".tmp")
     tmp.write_text(json.dumps({"username": username, "password": password,
-                               "server": server, "environment": environment}))
+                               "server": server, "environment": environment,
+                               "access_token": access_token, "refresh_token": refresh_token,
+                               "account_id": int(account_id or 0)}))
     try:
         os.chmod(tmp, 0o600)
     except OSError:
@@ -148,7 +156,8 @@ def clear_credentials() -> None:
 
 
 def credentials_complete() -> bool:
-    return bool(bot_config.username and bot_config.password and bot_config.server)
+    return bool((bot_config.username and bot_config.password and bot_config.server)
+                or (bot_config.access_token and bot_config.refresh_token))
 
 
 def load_config():
@@ -440,11 +449,18 @@ def delete_key_level(instrument, level_type, idx):
 
 # ─── ROUTES: BROKER CREDENTIALS ──────────────────────────────────────────────
 
-def _try_broker_login(username: str, password: str, server: str, environment: str) -> dict:
-    """Log in to TradeLocker without starting the bot; return the accounts found."""
+def _try_broker_login(username: str, password: str, server: str, environment: str,
+                      access_token: str = "", refresh_token: str = "", account_id: int = 0) -> dict:
+    """Log in to TradeLocker (password or tokens) without starting the bot; list the accounts."""
     from tradelocker import TLAPI
-    tl = TLAPI(environment=environment, username=username, password=password,
-               server=server, log_level="warning")
+    kw = dict(environment=environment, log_level="warning")
+    if access_token and refresh_token and not password:
+        kw.update(access_token=access_token.strip(), refresh_token=refresh_token.strip())
+    else:
+        kw.update(username=username, password=password, server=server)
+    if account_id:
+        kw["account_id"] = int(account_id)
+    tl = TLAPI(**kw)
     accounts = tl.get_all_accounts()
     rows = []
     for _, r in accounts.iterrows():
@@ -463,6 +479,8 @@ def get_credentials():
         "server": bot_config.server,
         "environment": bot_config.environment,
         "has_password": bool(bot_config.password),
+        "has_tokens": bool(bot_config.access_token and bot_config.refresh_token),
+        "account_id": bot_config.account_id,
         "complete": credentials_complete(),
         "source": CREDS_SOURCE,
     })
@@ -479,11 +497,16 @@ def test_credentials():
     env = (d.get("environment") or bot_config.environment).strip().rstrip("/")
     if not env.startswith("http"):
         return jsonify({"ok": False, "error": "Environment must be a full URL, e.g. https://demo.tradelocker.com"}), 400
-    if not (u and p and sv):
-        return jsonify({"ok": False, "error": "Email, password and server are all required"}), 400
+    at = (d.get("access_token") or "").strip()
+    rt = (d.get("refresh_token") or "").strip()
+    aid = int(d.get("account_id") or 0)
+    use_tokens = bool(at and rt) and not d.get("password")
+    if not use_tokens and not (u and p and sv):
+        return jsonify({"ok": False, "error": "Email, password and server are all required "
+                                              "(or paste access + refresh tokens)"}), 400
     try:
-        info = _try_broker_login(u, p, sv, env)
-        return jsonify({"ok": True, **info})
+        info = _try_broker_login(u, p, sv, env, at if use_tokens else "", rt if use_tokens else "", aid)
+        return jsonify({"ok": True, "auth_mode": "tokens" if use_tokens else "password", **info})
     except Exception as e:
         msg = str(e)
         hint = ""
@@ -511,19 +534,27 @@ def set_credentials():
     env = (d.get("environment") or bot_config.environment).strip().rstrip("/")
     if not env.startswith("http"):
         return jsonify({"error": "Environment must be a full URL"}), 400
-    if not p and bot_config.password and u == bot_config.username and sv == bot_config.server:
+    at = (d.get("access_token") or "").strip()
+    rt = (d.get("refresh_token") or "").strip()
+    aid = int(d.get("account_id") or 0)
+    use_tokens = bool(at and rt) and not p
+    if not use_tokens and not p and bot_config.password and u == bot_config.username and sv == bot_config.server:
         p = bot_config.password   # keep existing password if the field was left blank
-    if not (u and p and sv):
-        return jsonify({"error": "Email, password and server are all required"}), 400
+    if not use_tokens and not (u and p and sv):
+        return jsonify({"error": "Email, password and server are all required (or paste access + refresh tokens)"}), 400
     try:
-        info = _try_broker_login(u, p, sv, env)
+        info = _try_broker_login(u, p, sv, env, at if use_tokens else "", rt if use_tokens else "", aid)
     except Exception as e:
         return jsonify({"error": f"Not saved — login failed: {str(e)[:200]}"}), 400
-    save_credentials(u, p, sv, env)
+    if use_tokens:
+        p = ""   # token mode: never keep a (wrong) password around
+    save_credentials(u, p, sv, env, at if use_tokens else "", rt if use_tokens else "", aid)
     bot_config.username, bot_config.password, bot_config.server, bot_config.environment = u, p, sv, env
+    bot_config.access_token, bot_config.refresh_token, bot_config.account_id = (at if use_tokens else ""), (rt if use_tokens else ""), aid
     CREDS_SOURCE = "file"
-    logger.info(f"Broker credentials saved from dashboard for {u} on {sv} ({'demo' if 'demo' in env else 'live'})")
-    return jsonify({"status": "saved", **info})
+    logger.info(f"Broker credentials saved from dashboard ({'tokens' if use_tokens else 'password'}) "
+                f"account_id={aid or 'first'} ({'demo' if 'demo' in env else 'live'})")
+    return jsonify({"status": "saved", "auth_mode": "tokens" if use_tokens else "password", **info})
 
 
 @app.route("/api/credentials", methods=["DELETE"])

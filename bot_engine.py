@@ -89,6 +89,13 @@ class BotConfig:
     username: str = ""
     password: str = ""
     server: str = ""
+    # Alternative to email/password: tokens copied from the TradeLocker web app
+    # (needed when the broker signs you in through OAuth/SSO and the password
+    # endpoint rejects the login). The library refreshes them automatically.
+    access_token: str = ""
+    refresh_token: str = ""
+    # Which account on the login to trade (0 = first one TradeLocker lists)
+    account_id: int = 0
     max_trades_per_day: int = 5
     # Kill-switch: stop opening new trades once equity has fallen this far below
     # the day's starting equity. 0 disables it.
@@ -667,12 +674,18 @@ class TradeManager:
     def connect(self) -> bool:
         """Connect to TradeLocker using verified TLAPI constructor."""
         try:
-            self.tl = TLAPI(
-                environment=self.config.environment,
-                username=self.config.username,
-                password=self.config.password,
-                server=self.config.server,
-            )
+            kw = dict(environment=self.config.environment, log_level="warning")
+            if self.config.access_token and self.config.refresh_token and not self.config.password:
+                kw.update(access_token=self.config.access_token, refresh_token=self.config.refresh_token)
+                auth_mode = "tokens"
+            else:
+                kw.update(username=self.config.username, password=self.config.password,
+                          server=self.config.server)
+                auth_mode = "password"
+            if self.config.account_id:
+                kw["account_id"] = int(self.config.account_id)
+            self.tl = TLAPI(**kw)
+            logger.info(f"Authenticated with TradeLocker via {auth_mode}")
             # TLAPI sets .account_id, .acc_num, .account_name on init
             self.account_info = {
                 "account_id": self.tl.account_id,
@@ -681,6 +694,7 @@ class TradeManager:
                 "server": self.config.server,
                 "environment": self.config.environment,
                 "username": self.config.username,
+                "auth_mode": auth_mode,
             }
 
             # Resolve instrument IDs (and say why when one isn't available)
@@ -1241,7 +1255,14 @@ class TradingBot:
                 break
             except Exception as e:
                 self.error_count += 1
-                logger.error(f"Loop error ({self.error_count}/{self.max_consecutive_errors}): {e}")
+                msg = str(e)
+                if "Cannot fetch or refresh authentication tokens" in msg or "refresh token" in msg.lower():
+                    self.trades.halted_reason = ("TradeLocker session expired — paste fresh access/refresh "
+                                                 "tokens in Settings and restart the bot")
+                    logger.critical(self.trades.halted_reason)
+                    self.stop()
+                    break
+                logger.error(f"Loop error ({self.error_count}/{self.max_consecutive_errors}): {msg}")
                 if self.error_count >= self.max_consecutive_errors:
                     logger.critical("Too many consecutive errors — stopping bot")
                     self.stop()
