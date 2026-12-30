@@ -155,6 +155,14 @@ class StrategyConfig:
     refresh_30m: int = 300
     refresh_5m: int = 60
     refresh_1m: int = 0
+    # ── Bias timeframes ────────────────────────────────────────────────────
+    # "4h"     : 4H sets the bias (original behaviour)
+    # "1h"     : 1H sets the bias
+    # "tiered" : both are evaluated; conflict = no trade; size scales with agreement
+    bias_mode: str = "4h"
+    size_mult_both: float = 1.0       # 4H and 1H agree (A-setup)
+    size_mult_1h_only: float = 0.5    # 1H bias, 4H neutral (B-setup)
+    size_mult_4h_only: float = 0.5    # 4H bias, 1H neutral (C-setup)
 
 
 @dataclass
@@ -451,6 +459,35 @@ class SignalEngine:
 
         result["status"] = result["bias"] or "NEUTRAL"
         return result
+
+    def resolve_bias(self, h4: dict, h1: Optional[dict]) -> dict:
+        """
+        Combine the 4H and 1H bias checks per strategy.bias_mode.
+        Returns {"bias", "tier", "size_mult", "status"}.
+        """
+        s = self.config.strategy
+        b4 = h4.get("bias") if h4 else None
+        b1 = h1.get("bias") if h1 else None
+        if s.bias_mode == "4h":
+            return {"bias": b4, "tier": "4H" if b4 else None, "size_mult": 1.0,
+                    "status": b4 or "NEUTRAL"}
+        if s.bias_mode == "1h":
+            return {"bias": b1, "tier": "1H" if b1 else None, "size_mult": 1.0,
+                    "status": b1 or "NEUTRAL"}
+        # tiered
+        if b4 and b1 and b4 != b1:
+            return {"bias": None, "tier": "CONFLICT", "size_mult": 0.0,
+                    "status": f"CONFLICT — 4H {b4} vs 1H {b1}: no trade"}
+        if b4 and b1:
+            return {"bias": b4, "tier": "A (4H+1H)", "size_mult": s.size_mult_both,
+                    "status": f"{b4} · A-setup (4H + 1H agree) · size ×{s.size_mult_both:g}"}
+        if b1:
+            return {"bias": b1, "tier": "B (1H only)", "size_mult": s.size_mult_1h_only,
+                    "status": f"{b1} · B-setup (1H only) · size ×{s.size_mult_1h_only:g}"}
+        if b4:
+            return {"bias": b4, "tier": "C (4H only)", "size_mult": s.size_mult_4h_only,
+                    "status": f"{b4} · C-setup (4H only) · size ×{s.size_mult_4h_only:g}"}
+        return {"bias": None, "tier": None, "size_mult": 0.0, "status": "NEUTRAL"}
 
     def check_30m_confirmation(self, tf: TFData, bias: str) -> dict:
         """
@@ -1217,14 +1254,20 @@ class TradeManager:
             logger.debug(f"exit lookup failed: {e}")
         return out
 
-    def calculate_stop_loss(self, instrument: str, side: str, entry_price: float) -> float:
-        """Calculate SL price from $20 risk. SL distance = dollars / (lots * pip_value)."""
+    def calculate_stop_loss(self, instrument: str, side: str, entry_price: float,
+                            lot_size: Optional[float] = None,
+                            risk_dollars: Optional[float] = None) -> float:
+        """SL price from the $ risk: distance = dollars / (lots * pip_value).
+        Tiered entries pass both a scaled lot AND a scaled $ risk, so the stop
+        distance in points is the same as a full-size trade."""
         icfg = self.config.instruments[instrument]
+        lots = lot_size or icfg.lot_size
+        dollars = risk_dollars if risk_dollars is not None else icfg.stop_loss_dollars
         if icfg.pip_value_per_lot <= 0:
             logger.warning(f"pip_value_per_lot is 0 for {instrument} — using 100 point default SL")
             return entry_price - 100 if side == "buy" else entry_price + 100
 
-        sl_points = icfg.stop_loss_dollars / (icfg.lot_size * icfg.pip_value_per_lot)
+        sl_points = dollars / (lots * icfg.pip_value_per_lot)
         if side == "buy":
             return round(entry_price - sl_points, 2)
         else:
@@ -1398,7 +1441,17 @@ class TradingBot:
             self.scan_results[instrument] = scan
             return
 
-        bias = scan["4h"].get("bias")
+        # ─── 1H (only when the bias mode uses it) ────────────────────────
+        h1 = None
+        if self.config.strategy.bias_mode in ("1h", "tiered"):
+            tf_1h = self.trades.get_candles(instrument, *self.TF_MAP["1H"], completed_only=False)
+            if tf_1h and tf_1h.valid():
+                h1 = self.signals.check_4h_bias(tf_1h, instrument)   # same rules, 1H data
+                scan["1h"] = h1
+        resolved = self.signals.resolve_bias(scan["4h"], h1)
+        scan["bias"] = resolved
+        bias = resolved["bias"]
+        size_mult = resolved["size_mult"]
 
         # ─── 30m (always fetch) ──────────────────────────────────────────
         tf_30m = self.trades.get_candles(instrument, *self.TF_MAP["30m"])
@@ -1460,6 +1513,8 @@ class TradingBot:
             scan["overall"] = "CONFIRMED — watching 5m"
         elif bias:
             scan["overall"] = f"BIAS {bias} — watching 30m"
+        elif resolved.get("tier") == "CONFLICT":
+            scan["overall"] = "CONFLICT — 4H vs 1H"
         else:
             scan["overall"] = "SCANNING"
 
@@ -1468,7 +1523,13 @@ class TradingBot:
             side = "buy" if bias == "LONG" else "sell"
             entry_price = float(tf_1m.closes[-1])
 
-            sl = self.trades.calculate_stop_loss(instrument, side, entry_price)
+            lot = round(icfg.lot_size * size_mult, 6)
+            if lot < 0.001:
+                scan["note"] = f"Tier size ×{size_mult:g} gives {lot} lots — below minimum, skipped"
+                self.scan_results[instrument] = scan
+                return
+            sl = self.trades.calculate_stop_loss(instrument, side, entry_price, lot_size=lot,
+                                                 risk_dollars=icfg.stop_loss_dollars * size_mult)
             tp1 = float(tf_30m.bb_middle[-1]) if not np.isnan(tf_30m.bb_middle[-1]) else entry_price
 
             if side == "buy":
@@ -1515,12 +1576,60 @@ class TradingBot:
                 self.scan_results[instrument] = scan
                 return
 
+            logger.info(f"{instrument}: entry tier {resolved.get('tier')} → {lot} lots")
             self.trades.execute_trade(
-                instrument=instrument, side=side, lot_size=icfg.lot_size,
+                instrument=instrument, side=side, lot_size=lot,
                 entry_price=entry_price, stop_loss=sl, tp1=tp1, tp2=tp2,
             )
 
         self.scan_results[instrument] = scan
+
+    def get_chart_data(self, instrument: str, resolution: str, bars: int = 120) -> Optional[dict]:
+        """Candles + indicators for the popup chart. Served from the engine's cache when fresh."""
+        res_map = {"4H": "4H", "1H": "1H", "30m": "30m", "5m": "5m", "1m": "1m"}
+        if resolution not in res_map or instrument not in self.config.instruments:
+            return None
+        lookback = dict(self.TF_MAP.values()).get(resolution) or self.TF_MAP.get(resolution, (None, "2D"))[1]
+        tf = self.trades.get_candles(instrument, resolution, lookback, completed_only=False)
+        if not tf or len(tf.closes) < 5:
+            return None
+        n = min(bars, len(tf.closes))
+        sl = slice(len(tf.closes) - n, len(tf.closes))
+        f = lambda a: [None if (x is None or (isinstance(x, float) and np.isnan(x))) else round(float(x), 4) for x in a[sl]]
+        out = {
+            "instrument": instrument, "resolution": resolution,
+            "t": [int(x) for x in tf.timestamps[sl]],
+            "o": f(tf.opens), "h": f(tf.highs), "l": f(tf.lows), "c": f(tf.closes),
+            "ema9": f(tf.ema9), "bb_upper": f(tf.bb_upper), "bb_middle": f(tf.bb_middle), "bb_lower": f(tf.bb_lower),
+            "vwap": f(tf.vwap) if len(tf.vwap) else [],
+            "key_levels": self.config.key_levels.get(instrument, {"support": [], "resistance": []}),
+        }
+        w = self.config.strategy.consolidation_window
+        if resolution == "5m" and len(tf.closes) >= w + 1:
+            out["consolidation"] = {"high": round(float(np.max(tf.highs[-(w + 1):-1])), 4),
+                                    "low": round(float(np.min(tf.lows[-(w + 1):-1])), 4), "bars": w}
+        return out
+
+    def suggest_key_levels(self, instrument: str, left: int = 5, right: int = 5, max_each: int = 8) -> dict:
+        """Fractal swing highs/lows on the 4H, nearest to current price first. Proposals only."""
+        tf = self.trades.get_candles(instrument, "4H", "120D", completed_only=True)
+        if not tf or len(tf.closes) < left + right + 5:
+            return {"support": [], "resistance": [], "note": "not enough 4H history"}
+        h, l = tf.highs, tf.lows
+        px = float(tf.closes[-1])
+        sup, res = set(), set()
+        for i in range(left, len(h) - right):
+            if h[i] == max(h[i - left:i + right + 1]):
+                res.add(round(float(h[i]), 2))
+            if l[i] == min(l[i - left:i + right + 1]):
+                sup.add(round(float(l[i]), 2))
+        have = self.config.key_levels.get(instrument, {"support": [], "resistance": []})
+        tol = px * 0.001
+        sup = [v for v in sup if v < px and not any(abs(v - x) < tol for x in have["support"])]
+        res = [v for v in res if v > px and not any(abs(v - x) < tol for x in have["resistance"])]
+        sup.sort(key=lambda v: px - v); res.sort(key=lambda v: v - px)
+        return {"support": sup[:max_each], "resistance": res[:max_each], "price": round(px, 2),
+                "note": f"4H swing lows/highs over ~120 days, {left}/{right}-bar fractals, nearest to price first"}
 
     def get_dashboard_data(self) -> dict:
         return {

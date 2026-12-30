@@ -39,7 +39,7 @@ from bot_engine import (
 
 logger = logging.getLogger("Backtest")
 CACHE_DIR = Path("bt_cache")
-RES_MS = {"1m": 60_000, "5m": 300_000, "30m": 1_800_000, "4H": 14_400_000}
+RES_MS = {"1m": 60_000, "5m": 300_000, "30m": 1_800_000, "1H": 3_600_000, "4H": 14_400_000}
 
 
 # ─── DATA ────────────────────────────────────────────────────────────────────
@@ -141,6 +141,7 @@ class SimTrade:
     tp1_hit: bool = False
     pnl: float = 0.0
     bars_held: int = 0
+    tier: str = ""
 
 
 @dataclass
@@ -151,6 +152,7 @@ class BacktestParams:
     spread_points: dict = field(default_factory=dict)     # per instrument
     commission_per_lot: float = 0.0                        # $ per lot per side
     use_auto_levels_if_missing: bool = True
+    bias_mode: str = ""                                    # "", "4h", "1h", "tiered" — "" = use saved setting
 
 
 class Backtester:
@@ -186,6 +188,9 @@ class Backtester:
     # ── core ─────────────────────────────────────────────────────────────────
     def run(self, p: BacktestParams) -> dict:
         strategy = self.config.strategy
+        saved_mode = strategy.bias_mode
+        if p.bias_mode in ("4h", "1h", "tiered"):
+            strategy.bias_mode = p.bias_mode
         all_trades: list[SimTrade] = []
         per_instrument: dict = {}
         notes: list[str] = []
@@ -200,6 +205,7 @@ class Backtester:
             d5 = fetch_history(self.tm, inst, "5m", p.days + 2, self._prog)
             d30 = fetch_history(self.tm, inst, "30m", p.days + 10, self._prog)
             d4 = fetch_history(self.tm, inst, "4H", p.days + 60, self._prog)
+            d1h = fetch_history(self.tm, inst, "1H", p.days + 20, self._prog) if strategy.bias_mode in ("1h", "tiered") else None
             if len(d1) < 500 or len(d5) < 100 or len(d30) < 50 or len(d4) < 30:
                 notes.append(f"{inst}: not enough history returned "
                              f"(1m={len(d1)}, 5m={len(d5)}, 30m={len(d30)}, 4H={len(d4)}) — skipped")
@@ -217,10 +223,11 @@ class Backtester:
             self._prog(f"{inst}: computing indicators")
             f1, f5, f30, f4 = (tf_from_df(d1, strategy), tf_from_df(d5, strategy),
                                tf_from_df(d30, strategy), tf_from_df(d4, strategy))
+            f1h = tf_from_df(d1h, strategy) if d1h is not None and len(d1h) > 30 else None
             t1, t5, t30, t4 = f1.timestamps, f5.timestamps, f30.timestamps, f4.timestamps
             spread = float(p.spread_points.get(inst, 0.0))
 
-            trades = self._simulate(inst, icfg, spread, p, f1, f5, f30, f4, t1, t5, t30, t4)
+            trades = self._simulate(inst, icfg, spread, p, f1, f5, f30, f4, t1, t5, t30, t4, f1h)
             all_trades.extend(trades)
             per_instrument[inst] = self._stats(trades, p.starting_equity)
             if saved_kl is not None:
@@ -234,13 +241,17 @@ class Backtester:
             curve.append({"t": t.exit_time or t.entry_time, "equity": round(eq, 2)})
         summary = self._stats(all_trades, p.starting_equity)
         summary["ending_equity"] = round(p.starting_equity + sum(t.pnl for t in all_trades), 2)
+        summary["bias_mode"] = strategy.bias_mode
+        strategy.bias_mode = saved_mode
         return {
             "params": asdict(p), "summary": summary, "per_instrument": per_instrument,
             "equity_curve": curve, "trades": [asdict(t) for t in all_trades][-500:],
             "notes": notes, "finished": datetime.now(timezone.utc).isoformat(),
         }
 
-    def _simulate(self, inst, icfg, spread, p, f1, f5, f30, f4, t1, t5, t30, t4) -> list[SimTrade]:
+    def _simulate(self, inst, icfg, spread, p, f1, f5, f30, f4, t1, t5, t30, t4, f1h=None) -> list[SimTrade]:
+        t1h = f1h.timestamps if f1h is not None else None
+        RES_1H = 3_600_000
         s = self.config.strategy
         w = s.consolidation_window
         trades: list[SimTrade] = []
@@ -273,7 +284,7 @@ class Backtester:
                     else:
                         if not open_trade.tp1_hit and open_trade.tp1 and hi >= open_trade.tp1:
                             frac = s.tp1_partial_fraction
-                            pnl1 = (open_trade.tp1 - open_trade.entry_price) * lot * frac * pip
+                            pnl1 = (open_trade.tp1 - open_trade.entry_price) * open_trade.lots * frac * pip
                             open_trade.pnl += pnl1; open_trade.tp1_hit = True
                         if hi >= open_trade.tp2:
                             exit_px, reason = open_trade.tp2, "tp2"
@@ -283,15 +294,15 @@ class Backtester:
                     else:
                         if not open_trade.tp1_hit and open_trade.tp1 and lo <= open_trade.tp1:
                             frac = s.tp1_partial_fraction
-                            pnl1 = (open_trade.entry_price - open_trade.tp1) * lot * frac * pip
+                            pnl1 = (open_trade.entry_price - open_trade.tp1) * open_trade.lots * frac * pip
                             open_trade.pnl += pnl1; open_trade.tp1_hit = True
                         if lo <= open_trade.tp2:
                             exit_px, reason = open_trade.tp2, "tp2"
                 if exit_px is not None:
-                    remaining = lot * (1 - s.tp1_partial_fraction) if open_trade.tp1_hit else lot
+                    remaining = open_trade.lots * (1 - s.tp1_partial_fraction) if open_trade.tp1_hit else open_trade.lots
                     sign = 1 if open_trade.side == "buy" else -1
                     open_trade.pnl += sign * (exit_px - open_trade.entry_price) * remaining * pip
-                    open_trade.pnl -= p.commission_per_lot * lot * 2
+                    open_trade.pnl -= p.commission_per_lot * open_trade.lots * 2
                     open_trade.pnl = round(open_trade.pnl, 2)
                     open_trade.exit_price = exit_px
                     open_trade.exit_reason = reason + (" (after TP1)" if open_trade.tp1_hit and reason == "stop" else "")
@@ -331,7 +342,17 @@ class Backtester:
                 # live bot's 4H bias uses the current price → substitute this 1m close
                 tf4.closes = np.append(tf4.closes[:-1], f1.closes[i])
                 h4 = self.signals.check_4h_bias(tf4, inst)
-                bias = h4.get("bias")
+                h1 = None
+                if f1h is not None:
+                    i1h = int(np.searchsorted(t1h, ts - RES_1H, side="right")) - 1
+                    if i1h >= 25:
+                        tf1h = slice_tf(f1h, i1h, 60)
+                        tf1h.closes = np.append(tf1h.closes[:-1], f1.closes[i])
+                        h1 = self.signals.check_4h_bias(tf1h, inst)
+                resolved = self.signals.resolve_bias(h4, h1)
+                bias = resolved["bias"]
+                size_mult = resolved["size_mult"]
+                tier = resolved.get("tier")
                 if bias:
                     m30 = self.signals.check_30m_confirmation(slice_tf(f30, i30, 60), bias)
                     if m30["confirmed"]:
@@ -344,11 +365,11 @@ class Backtester:
                             else:
                                 tp2_bb = float(tf30.bb_lower[-1])
                             tp2_v = float(tf30.vwap[-1]) if len(tf30.vwap) and not np.isnan(tf30.vwap[-1]) else tp2_bb
-                            pending = (bias, float(m5["breakout_level"]), tp1, tp2_bb, tp2_v)
+                            pending = (bias, float(m5["breakout_level"]), tp1, tp2_bb, tp2_v, size_mult, tier)
 
             if not pending:
                 continue
-            bias, lvl, tp1, tp2_bb, tp2_v = pending
+            bias, lvl, tp1, tp2_bb, tp2_v, size_mult, tier = pending
             m1 = self.signals.check_1m_entry(slice_tf(f1, i, 3), bias, lvl)
             if not m1["confirmed"]:
                 continue
@@ -357,7 +378,10 @@ class Backtester:
             side = "buy" if bias == "LONG" else "sell"
             raw_open = f1.opens[i + 1]
             entry = raw_open + spread / 2 if side == "buy" else raw_open - spread / 2
-            sl_pts = icfg.stop_loss_dollars / (lot * pip)
+            lot = round(icfg.lot_size * size_mult, 6)
+            if lot < 0.001:
+                pending = None; continue
+            sl_pts = (icfg.stop_loss_dollars * size_mult) / (lot * pip)
             sl = entry - sl_pts if side == "buy" else entry + sl_pts
             if side == "buy":
                 tp2 = min(tp2_bb, tp2_v) if tp2_v > entry else tp2_bb
@@ -377,14 +401,14 @@ class Backtester:
             open_trade = SimTrade(instrument=inst, side=side,
                                   entry_time=datetime.fromtimestamp(t1[i + 1] / 1000, tz=timezone.utc).astimezone(ET).isoformat(),
                                   entry_price=round(entry, 2), lots=lot, stop_loss=round(sl, 2),
-                                  tp1=round(tp1, 2), tp2=round(tp2, 2))
+                                  tp1=round(tp1, 2), tp2=round(tp2, 2), tier=tier or "")
             day_count += 1
             pending = None
 
         # close anything still open at the end at last close
         if open_trade:
             last = f1.closes[-1]
-            remaining = lot * (1 - s.tp1_partial_fraction) if open_trade.tp1_hit else lot
+            remaining = open_trade.lots * (1 - s.tp1_partial_fraction) if open_trade.tp1_hit else open_trade.lots
             sign = 1 if open_trade.side == "buy" else -1
             open_trade.pnl = round(open_trade.pnl + sign * (last - open_trade.entry_price) * remaining * pip, 2)
             open_trade.exit_price, open_trade.exit_reason = round(float(last), 2), "end of data"
@@ -417,4 +441,7 @@ class Backtester:
             "tp1_hit_rate": round(sum(1 for t in trades if t.tp1_hit) / len(trades) * 100, 1),
             "stops": int(sum(1 for t in trades if t.exit_reason.startswith("stop"))),
             "tp2s": int(sum(1 for t in trades if t.exit_reason == "tp2")),
+            "by_tier": {k: {"trades": int(sum(1 for t in trades if (t.tier or "4H") == k)),
+                            "net_pnl": round(float(sum(t.pnl for t in trades if (t.tier or "4H") == k)), 2)}
+                        for k in sorted({(t.tier or "4H") for t in trades})},
         }

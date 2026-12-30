@@ -22,7 +22,7 @@ from bot_engine import (
     load_key_levels, save_key_levels,
 )
 
-APP_BUILD = "2.2.4"
+APP_BUILD = "2.3.0"
 
 app = Flask(__name__, static_folder="static")
 app.json.sort_keys = False   # keep instrument order as configured
@@ -591,6 +591,29 @@ def delete_credentials():
     return jsonify({"status": "cleared", "fallback": CREDS_SOURCE})
 
 
+# ─── ROUTES: CHART + LEVEL SUGGESTIONS ───────────────────────────────────────
+
+@app.route("/api/chart/<instrument>/<resolution>")
+@protected
+def chart_data(instrument, resolution):
+    if not (bot and bot.trades.connected):
+        return jsonify({"error": "Bot is not connected — start it first"}), 400
+    d = bot.get_chart_data(instrument, resolution, int(request.args.get("bars", 120)))
+    if not d:
+        return jsonify({"error": f"No {resolution} data for {instrument}"}), 404
+    return jsonify(d)
+
+
+@app.route("/api/key-levels/<instrument>/suggest")
+@protected
+def suggest_levels(instrument):
+    if not (bot and bot.trades.connected):
+        return jsonify({"error": "Bot is not connected — start it first"}), 400
+    if instrument not in bot_config.instruments:
+        return jsonify({"error": "unknown instrument"}), 404
+    return jsonify(bot.suggest_key_levels(instrument))
+
+
 # ─── ROUTES: BACKTEST ────────────────────────────────────────────────────────
 
 _backtester = None
@@ -630,6 +653,7 @@ def backtest_start():
         spread_points={k: float(v) for k, v in (d.get("spread_points") or {}).items()},
         commission_per_lot=float(d.get("commission_per_lot") or 0),
         use_auto_levels_if_missing=bool(d.get("use_auto_levels_if_missing", True)),
+        bias_mode=str(d.get("bias_mode") or ""),
     )
     if not bt.start(p):
         return jsonify({"error": "A backtest is already running"}), 409
