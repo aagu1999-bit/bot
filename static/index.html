@@ -3,1115 +3,259 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MTF Trading Bot — Dashboard</title>
+<title>MTF Trading Bot</title>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-  :root {
-    --bg-primary: #0a0b0e;
-    --bg-card: #12141a;
-    --bg-card-hover: #181b23;
-    --bg-input: #1a1d26;
-    --border: #1f2330;
-    --border-active: #2d3348;
-    --text-primary: #e8eaed;
-    --text-secondary: #8b8fa3;
-    --text-muted: #565a6e;
-    --green: #00d4a1;
-    --green-bg: rgba(0,212,161,0.08);
-    --green-border: rgba(0,212,161,0.2);
-    --red: #ff4d6a;
-    --red-bg: rgba(255,77,106,0.08);
-    --red-border: rgba(255,77,106,0.2);
-    --blue: #4d8dff;
-    --blue-bg: rgba(77,141,255,0.08);
-    --yellow: #ffc44d;
-    --yellow-bg: rgba(255,196,77,0.08);
-    --yellow-border: rgba(255,196,77,0.2);
-    --purple: #a855f7;
-  }
-
-  * { margin:0; padding:0; box-sizing:border-box; }
-
-  body {
-    font-family: 'DM Sans', sans-serif;
-    background: var(--bg-primary);
-    color: var(--text-primary);
-    min-height: 100vh;
-    overflow-x: hidden;
-  }
-
-  .mono { font-family: 'JetBrains Mono', monospace; }
-
-  /* ─── HEADER ─── */
-  .header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 20px 32px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-primary);
-    position: sticky;
-    top: 0;
-    z-index: 100;
-    backdrop-filter: blur(20px);
-  }
-
-  .header-left { display: flex; align-items: center; gap: 16px; }
-
-  .logo {
-    width: 36px;
-    height: 36px;
-    background: linear-gradient(135deg, var(--green), var(--blue));
-    border-radius: 10px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-weight: 700;
-    font-size: 14px;
-    color: var(--bg-primary);
-  }
-
-  .header-title { font-size: 18px; font-weight: 600; letter-spacing: -0.3px; }
-  .header-subtitle { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
-
-  .header-right { display: flex; align-items: center; gap: 12px; }
-
-  .status-badge {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 14px;
-    border-radius: 8px;
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
-  }
-
-  .status-badge.online {
-    background: var(--green-bg);
-    color: var(--green);
-    border: 1px solid var(--green-border);
-  }
-
-  .status-badge.offline {
-    background: var(--red-bg);
-    color: var(--red);
-    border: 1px solid var(--red-border);
-  }
-
-  .status-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: currentColor;
-    animation: pulse 2s ease-in-out infinite;
-  }
-
-  @keyframes pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.4; }
-  }
-
-  .btn {
-    padding: 10px 20px;
-    border-radius: 8px;
-    border: none;
-    font-family: 'DM Sans', sans-serif;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.15s ease;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .btn-start {
-    background: var(--green);
-    color: var(--bg-primary);
-  }
-  .btn-start:hover { background: #00e8b0; transform: translateY(-1px); }
-
-  .btn-stop {
-    background: var(--red);
-    color: white;
-  }
-  .btn-stop:hover { background: #ff6680; transform: translateY(-1px); }
-
-  .btn-secondary {
-    background: var(--bg-input);
-    color: var(--text-primary);
-    border: 1px solid var(--border);
-  }
-  .btn-secondary:hover { border-color: var(--border-active); background: var(--bg-card-hover); }
-
-  /* ─── TABS ─── */
-  .tabs {
-    display: flex;
-    gap: 0;
-    padding: 0 32px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-primary);
-  }
-
-  .tab {
-    padding: 16px 24px;
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--text-muted);
-    cursor: pointer;
-    border-bottom: 2px solid transparent;
-    transition: all 0.15s;
-  }
-
-  .tab:hover { color: var(--text-secondary); }
-  .tab.active { color: var(--text-primary); border-bottom-color: var(--green); }
-
-  /* ─── MAIN LAYOUT ─── */
-  .main { padding: 24px 32px; max-width: 1400px; margin: 0 auto; }
-
-  .grid-3 {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 16px;
-    margin-bottom: 24px;
-  }
-
-  .grid-4 {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 16px;
-    margin-bottom: 24px;
-  }
-
-  .grid-2 {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 16px;
-    margin-bottom: 24px;
-  }
-
-  /* ─── CARDS ─── */
-  .card {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 20px;
-    transition: border-color 0.15s;
-  }
-
-  .card:hover { border-color: var(--border-active); }
-
-  .card-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 16px;
-  }
-
-  .card-title {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 1px;
-  }
-
-  .card-value {
-    font-size: 28px;
-    font-weight: 700;
-    letter-spacing: -1px;
-  }
-
-  .card-label { font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
-
-  /* ─── MTF SCANNER ─── */
-  .scanner-row {
-    display: grid;
-    grid-template-columns: 120px repeat(5, 1fr);
-    gap: 8px;
-    align-items: center;
-    padding: 12px 0;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .scanner-row:last-child { border-bottom: none; }
-
-  .scanner-header {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-  }
-
-  .scanner-instrument {
-    font-weight: 600;
-    font-size: 14px;
-  }
-
-  .signal-chip {
-    padding: 4px 10px;
-    border-radius: 6px;
-    font-size: 11px;
-    font-weight: 600;
-    text-align: center;
-    letter-spacing: 0.3px;
-  }
-
-  .signal-long {
-    background: var(--green-bg);
-    color: var(--green);
-    border: 1px solid var(--green-border);
-  }
-
-  .signal-short {
-    background: var(--red-bg);
-    color: var(--red);
-    border: 1px solid var(--red-border);
-  }
-
-  .signal-neutral {
-    background: var(--bg-input);
-    color: var(--text-muted);
-    border: 1px solid var(--border);
-  }
-
-  .signal-active {
-    background: var(--yellow-bg);
-    color: var(--yellow);
-    border: 1px solid var(--yellow-border);
-    animation: pulse 1.5s ease-in-out infinite;
-  }
-
-  /* ─── TRADES TABLE ─── */
-  .table-wrap { overflow-x: auto; }
-
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 13px;
-  }
-
-  th {
-    text-align: left;
-    padding: 10px 12px;
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    border-bottom: 1px solid var(--border);
-  }
-
-  td {
-    padding: 12px;
-    border-bottom: 1px solid var(--border);
-    vertical-align: middle;
-  }
-
-  tr:last-child td { border-bottom: none; }
-
-  .pnl-positive { color: var(--green); font-weight: 600; }
-  .pnl-negative { color: var(--red); font-weight: 600; }
-
-  .side-buy {
-    color: var(--green);
-    font-weight: 600;
-    text-transform: uppercase;
-    font-size: 11px;
-    letter-spacing: 0.5px;
-  }
-
-  .side-sell {
-    color: var(--red);
-    font-weight: 600;
-    text-transform: uppercase;
-    font-size: 11px;
-    letter-spacing: 0.5px;
-  }
-
-  /* ─── KEY LEVELS ─── */
-  .level-section { margin-bottom: 24px; }
-
-  .level-instrument-title {
-    font-size: 15px;
-    font-weight: 600;
-    margin-bottom: 12px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .level-group {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-    margin-bottom: 12px;
-  }
-
-  .level-group-label {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    width: 100%;
-    margin-bottom: 4px;
-  }
-
-  .level-tag {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 12px;
-    border-radius: 6px;
-    font-size: 13px;
-    font-weight: 500;
-  }
-
-  .level-tag.support {
-    background: var(--green-bg);
-    color: var(--green);
-    border: 1px solid var(--green-border);
-  }
-
-  .level-tag.resistance {
-    background: var(--red-bg);
-    color: var(--red);
-    border: 1px solid var(--red-border);
-  }
-
-  .level-tag .remove {
-    cursor: pointer;
-    opacity: 0.5;
-    font-size: 16px;
-    line-height: 1;
-  }
-  .level-tag .remove:hover { opacity: 1; }
-
-  .add-level-row {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    margin-top: 8px;
-  }
-
-  input, select {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 13px;
-    padding: 8px 12px;
-    background: var(--bg-input);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    color: var(--text-primary);
-    outline: none;
-    transition: border-color 0.15s;
-  }
-
-  input:focus, select:focus { border-color: var(--blue); }
-
-  input::placeholder { color: var(--text-muted); }
-
-  /* ─── CONFIG PANEL ─── */
-  .config-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 16px;
-  }
-
-  .config-field label {
-    display: block;
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    margin-bottom: 6px;
-  }
-
-  .config-field input, .config-field select {
-    width: 100%;
-  }
-
-  /* ─── SECTION TITLES ─── */
-  .section-title {
-    font-size: 16px;
-    font-weight: 600;
-    margin-bottom: 16px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  /* ─── HIDDEN SECTIONS ─── */
-  .tab-content { display: none; }
-  .tab-content.active { display: block; }
-
-  /* ─── LOG ─── */
-  .log-container {
-    background: var(--bg-input);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 16px;
-    max-height: 300px;
-    overflow-y: auto;
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 12px;
-    line-height: 1.8;
-  }
-
-  .log-entry { color: var(--text-secondary); }
-  .log-entry .time { color: var(--text-muted); margin-right: 8px; }
-  .log-entry.trade { color: var(--green); }
-  .log-entry.error { color: var(--red); }
-  .log-entry.warn { color: var(--yellow); }
-
-  /* ─── RESPONSIVE ─── */
-  @media (max-width: 1100px) {
-    .grid-4 { grid-template-columns: repeat(2, 1fr); }
-  }
-
-  @media (max-width: 900px) {
-    .grid-3 { grid-template-columns: 1fr; }
-    .grid-4 { grid-template-columns: 1fr 1fr; }
-    .grid-2 { grid-template-columns: 1fr; }
-    .config-grid { grid-template-columns: 1fr; }
-    .scanner-row { grid-template-columns: 80px repeat(5, 1fr); font-size: 11px; }
-    .main { padding: 16px; }
-    .header { padding: 16px; }
-    .tabs { padding: 0 16px; }
-  }
-
-  @media (max-width: 600px) {
-    .grid-4 { grid-template-columns: 1fr; }
-  }
+:root{--bg:#0a0b0e;--card:#12141a;--card-h:#181b23;--input:#1a1d26;--bdr:#1f2330;--bdr-a:#2d3348;--t1:#e8eaed;--t2:#8b8fa3;--t3:#565a6e;--g:#00d4a1;--g-bg:rgba(0,212,161,.08);--g-b:rgba(0,212,161,.2);--r:#ff4d6a;--r-bg:rgba(255,77,106,.08);--r-b:rgba(255,77,106,.2);--b:#4d8dff;--b-bg:rgba(77,141,255,.08);--b-b:rgba(77,141,255,.2);--y:#ffc44d;--y-bg:rgba(255,196,77,.08);--y-b:rgba(255,196,77,.2);--p:#a855f7;--p-bg:rgba(168,85,247,.08);--p-b:rgba(168,85,247,.2)}
+*{margin:0;padding:0;box-sizing:border-box}body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--t1);min-height:100vh}.mono{font-family:'JetBrains Mono',monospace}
+.hdr{display:flex;align-items:center;justify-content:space-between;padding:20px 32px;border-bottom:1px solid var(--bdr);position:sticky;top:0;z-index:100;background:var(--bg)}.hdr-l{display:flex;align-items:center;gap:16px}.logo{width:36px;height:36px;background:linear-gradient(135deg,var(--g),var(--b));border-radius:10px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;color:var(--bg)}.hdr-t{font-size:18px;font-weight:600}.hdr-s{font-size:12px;color:var(--t3);margin-top:2px}.hdr-r{display:flex;align-items:center;gap:12px}
+.badge{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:8px;font-size:12px;font-weight:600;letter-spacing:.5px;text-transform:uppercase}.badge.on{background:var(--g-bg);color:var(--g);border:1px solid var(--g-b)}.badge.off{background:var(--r-bg);color:var(--r);border:1px solid var(--r-b)}.dot{width:8px;height:8px;border-radius:50%;background:currentColor;animation:pulse 2s ease-in-out infinite}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+.btn{padding:10px 20px;border-radius:8px;border:none;font-family:'DM Sans',sans-serif;font-size:13px;font-weight:600;cursor:pointer;transition:all .15s;display:flex;align-items:center;gap:8px}.btn-go{background:var(--g);color:var(--bg)}.btn-go:hover{background:#00e8b0}.btn-st{background:var(--r);color:#fff}.btn-st:hover{background:#ff6680}.btn-2{background:var(--input);color:var(--t1);border:1px solid var(--bdr)}.btn-2:hover{border-color:var(--bdr-a);background:var(--card-h)}
+.tabs{display:flex;padding:0 32px;border-bottom:1px solid var(--bdr)}.tab{padding:16px 24px;font-size:13px;font-weight:500;color:var(--t3);cursor:pointer;border-bottom:2px solid transparent}.tab:hover{color:var(--t2)}.tab.on{color:var(--t1);border-bottom-color:var(--g)}
+.main{padding:24px 32px;max-width:1400px;margin:0 auto}.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:24px}
+.card{background:var(--card);border:1px solid var(--bdr);border-radius:12px;padding:20px}.card:hover{border-color:var(--bdr-a)}.c-hdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}.c-t{font-size:12px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:1px}.c-v{font-size:28px;font-weight:700;letter-spacing:-1px}.c-l{font-size:12px;color:var(--t2);margin-top:4px}
+.chip{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:6px;font-size:11px;font-weight:600;letter-spacing:.3px}.ch-l{background:var(--g-bg);color:var(--g);border:1px solid var(--g-b)}.ch-s{background:var(--r-bg);color:var(--r);border:1px solid var(--r-b)}.ch-n{background:var(--input);color:var(--t3);border:1px solid var(--bdr)}.ch-a{background:var(--y-bg);color:var(--y);border:1px solid var(--y-b);animation:pulse 1.5s ease-in-out infinite}.ch-i{background:var(--b-bg);color:var(--b);border:1px solid var(--b-b)}.ch-p{background:var(--p-bg);color:var(--p);border:1px solid var(--p-b)}
+.si{border:1px solid var(--bdr);border-radius:12px;background:var(--card);margin-bottom:16px;overflow:hidden}.si-h{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--bdr)}.si-n{font-size:16px;font-weight:700}.si-p{font-family:'JetBrains Mono',monospace;font-size:15px;color:var(--t2)}
+.tf-g{display:grid;grid-template-columns:repeat(4,1fr)}.tf{padding:16px;border-right:1px solid var(--bdr);min-height:140px}.tf:last-child{border-right:none}.tf-l{font-size:11px;font-weight:700;color:var(--t3);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between}
+.td{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t3);line-height:1.8;margin-top:6px}.td .v{color:var(--t2)}.td .hi{color:var(--g)}.td .lo{color:var(--r)}.td .w{color:var(--y)}
+.tf-s{font-size:12px;color:var(--t2);line-height:1.6;margin-top:8px}
+.pipe{display:flex;align-items:center;gap:4px;padding:8px 20px 12px;border-top:1px solid var(--bdr)}.ps{flex:1;height:4px;border-radius:2px;background:var(--input)}.ps.ok{background:var(--g)}.ps.go{background:var(--y);animation:pulse 1s ease-in-out infinite}.pa{color:var(--t3);font-size:10px}
+table{width:100%;border-collapse:collapse;font-size:13px}th{text-align:left;padding:10px 12px;font-size:11px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:.5px;border-bottom:1px solid var(--bdr)}td{padding:12px;border-bottom:1px solid var(--bdr)}tr:last-child td{border-bottom:none}.pnl-p{color:var(--g);font-weight:600}.pnl-n{color:var(--r);font-weight:600}
+.lev{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}.lt{display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:6px;font-size:13px;font-weight:500}.lt.sup{background:var(--g-bg);color:var(--g);border:1px solid var(--g-b)}.lt.res{background:var(--r-bg);color:var(--r);border:1px solid var(--r-b)}.lt .rm{cursor:pointer;opacity:.5;font-size:16px}.lt .rm:hover{opacity:1}.add-r{display:flex;gap:8px;align-items:center;margin-top:8px}
+input,select{font-family:'JetBrains Mono',monospace;font-size:13px;padding:8px 12px;background:var(--input);border:1px solid var(--bdr);border-radius:8px;color:var(--t1);outline:none}input:focus,select:focus{border-color:var(--b)}input::placeholder{color:var(--t3)}
+.cg{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}.cf label{display:block;font-size:11px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px}.cf input,.cf select{width:100%}
+.sec{font-size:16px;font-weight:600;margin-bottom:16px}.tc{display:none}.tc.on{display:block}
+.logc{background:var(--input);border:1px solid var(--bdr);border-radius:8px;padding:16px;max-height:300px;overflow-y:auto;font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.8}.le{color:var(--t2)}.le.ok{color:var(--g)}.le.er{color:var(--r)}.le.wa{color:var(--y)}
+.ls{font-size:11px;color:var(--t3);font-family:'JetBrains Mono',monospace}
+@media(max-width:1000px){.g3{grid-template-columns:1fr}.cg{grid-template-columns:1fr}.tf-g{grid-template-columns:1fr 1fr}.tf{border-bottom:1px solid var(--bdr)}.main{padding:16px}.hdr{padding:16px;flex-wrap:wrap;gap:12px}.tabs{padding:0 16px;overflow-x:auto}}
 </style>
 </head>
 <body>
-
-<!-- ─── HEADER ─── -->
-<div class="header">
-  <div class="header-left">
-    <div class="logo">BB</div>
-    <div>
-      <div class="header-title">MTF Trading Bot</div>
-      <div class="header-subtitle">BB + EMA 9 · Multi-Timeframe · Indices</div>
-    </div>
-  </div>
-  <div class="header-right">
-    <div class="status-badge offline" id="statusBadge">
-      <div class="status-dot"></div>
-      <span id="statusText">OFFLINE</span>
-    </div>
-    <button class="btn btn-start" id="startBtn" onclick="startBot()">▶ Start</button>
-    <button class="btn btn-stop" id="stopBtn" onclick="stopBot()" style="display:none;">■ Stop</button>
+<div class="hdr">
+  <div class="hdr-l"><div class="logo">BB</div><div><div class="hdr-t">MTF Trading Bot</div><div class="hdr-s">BB + EMA 9 · Multi-Timeframe · v2.0</div></div></div>
+  <div class="hdr-r">
+    <div class="badge off" id="badge"><div class="dot"></div><span id="stxt">OFFLINE</span></div>
+    <button class="btn btn-go" id="goBtn" onclick="startBot()">▶ Start</button>
+    <button class="btn btn-st" id="stBtn" onclick="stopBot()" style="display:none">■ Stop</button>
   </div>
 </div>
-
-<!-- ─── TABS ─── -->
 <div class="tabs">
-  <div class="tab active" data-tab="overview" onclick="switchTab('overview')">Overview</div>
-  <div class="tab" data-tab="scanner" onclick="switchTab('scanner')">MTF Scanner</div>
-  <div class="tab" data-tab="trades" onclick="switchTab('trades')">Trades</div>
-  <div class="tab" data-tab="levels" onclick="switchTab('levels')">Key Levels</div>
-  <div class="tab" data-tab="config" onclick="switchTab('config')">Settings</div>
+  <div class="tab on" onclick="sw('ov')">Overview</div>
+  <div class="tab" onclick="sw('sc')">MTF Scanner</div>
+  <div class="tab" onclick="sw('tr')">Trades</div>
+  <div class="tab" onclick="sw('lv')">Key Levels</div>
+  <div class="tab" onclick="sw('cf')">Settings</div>
 </div>
-
-<!-- ─── MAIN CONTENT ─── -->
 <div class="main">
 
-  <!-- OVERVIEW TAB -->
-  <div class="tab-content active" id="tab-overview">
-    <div class="grid-4">
-      <div class="card">
-        <div class="card-header"><span class="card-title">Account Balance</span></div>
-        <div class="card-value mono" id="accountBalance" style="font-size:22px;">—</div>
-        <div class="card-label" id="accountBalanceLabel">Connect to view balance</div>
-      </div>
-      <div class="card">
-        <div class="card-header"><span class="card-title">Trades Today</span></div>
-        <div class="card-value" id="tradesToday">0<span style="font-size:16px;color:var(--text-muted);font-weight:400;"> / 5</span></div>
-        <div class="card-label">Maximum daily trades</div>
-      </div>
-      <div class="card">
-        <div class="card-header"><span class="card-title">Session</span></div>
-        <div class="card-value" id="sessionStatus" style="font-size:20px;">—</div>
-        <div class="card-label">23H Active · Off 3–4AM ET</div>
-      </div>
-      <div class="card">
-        <div class="card-header"><span class="card-title">Active Positions</span></div>
-        <div class="card-value" id="activePositions">0</div>
-        <div class="card-label">Currently open trades</div>
-      </div>
-    </div>
-
-    <!-- Quick Scanner -->
-    <div class="card" style="margin-bottom:24px;">
-      <div class="card-header"><span class="card-title">MTF Scanner — Quick View</span></div>
-      <div class="scanner-row">
-        <div class="scanner-header">Instrument</div>
-        <div class="scanner-header">4H Bias</div>
-        <div class="scanner-header">30m Confirm</div>
-        <div class="scanner-header">5m Trigger</div>
-        <div class="scanner-header">1m Entry</div>
-        <div class="scanner-header">Status</div>
-      </div>
-      <div id="scannerQuick">
-        <div class="scanner-row">
-          <div class="scanner-instrument">NAS100</div>
-          <div><span class="signal-chip signal-neutral">—</span></div>
-          <div><span class="signal-chip signal-neutral">—</span></div>
-          <div><span class="signal-chip signal-neutral">—</span></div>
-          <div><span class="signal-chip signal-neutral">—</span></div>
-          <div><span class="signal-chip signal-neutral">IDLE</span></div>
-        </div>
-        <div class="scanner-row">
-          <div class="scanner-instrument">US30</div>
-          <div><span class="signal-chip signal-neutral">—</span></div>
-          <div><span class="signal-chip signal-neutral">—</span></div>
-          <div><span class="signal-chip signal-neutral">—</span></div>
-          <div><span class="signal-chip signal-neutral">—</span></div>
-          <div><span class="signal-chip signal-neutral">IDLE</span></div>
-        </div>
-        <div class="scanner-row">
-          <div class="scanner-instrument">SPX500</div>
-          <div><span class="signal-chip signal-neutral">—</span></div>
-          <div><span class="signal-chip signal-neutral">—</span></div>
-          <div><span class="signal-chip signal-neutral">—</span></div>
-          <div><span class="signal-chip signal-neutral">—</span></div>
-          <div><span class="signal-chip signal-neutral">IDLE</span></div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Activity Log -->
-    <div class="card">
-      <div class="card-header"><span class="card-title">Activity Log</span></div>
-      <div class="log-container" id="logContainer">
-        <div class="log-entry"><span class="time mono">--:--:--</span>Bot initialized. Waiting for start command.</div>
-      </div>
-    </div>
+<!-- OVERVIEW -->
+<div class="tc on" id="tc-ov">
+  <div class="g3">
+    <div class="card"><div class="c-hdr"><span class="c-t">Account Balance</span></div><div class="c-v" id="bal" style="color:var(--g)">$0.00</div><div style="display:flex;gap:20px;margin-top:8px"><div class="c-l">Equity: <span id="eq" class="mono" style="color:var(--t1)">$0.00</span></div><div class="c-l">Free: <span id="fm" class="mono" style="color:var(--t1)">$0.00</span></div></div></div>
+    <div class="card"><div class="c-hdr"><span class="c-t">Trades Today</span></div><div class="c-v" id="tday">0<span style="font-size:16px;color:var(--t3);font-weight:400"> / 5</span></div><div class="c-l">Maximum daily trades</div></div>
+    <div class="card"><div class="c-hdr"><span class="c-t">Active Positions</span></div><div class="c-v" id="apos">0</div><div class="c-l">Currently open trades</div></div>
   </div>
-
-  <!-- SCANNER TAB -->
-  <div class="tab-content" id="tab-scanner">
-    <div class="section-title">Multi-Timeframe Analysis</div>
-    <div class="card" style="margin-bottom:24px;">
-      <p style="color:var(--text-secondary);font-size:13px;line-height:1.6;margin-bottom:16px;">
-        The scanner checks all timeframes every 60 seconds. The strategy chain:
-        <strong>4H bias</strong> → <strong>30m confirmation</strong> → <strong>5m consolidation breakout</strong> → <strong>1m entry confirmation</strong>.
-        A trade is executed only when all four stages align.
-      </p>
-      <div class="scanner-row">
-        <div class="scanner-header">Instrument</div>
-        <div class="scanner-header">4H Bias</div>
-        <div class="scanner-header">30m Confirm</div>
-        <div class="scanner-header">5m Trigger</div>
-        <div class="scanner-header">1m Entry</div>
-        <div class="scanner-header">Status</div>
-      </div>
-      <div id="scannerFull"></div>
-    </div>
-
-    <div class="card">
-      <div class="card-header"><span class="card-title">Strategy Rules</span></div>
-      <div style="color:var(--text-secondary);font-size:13px;line-height:1.8;">
-        <p><strong style="color:var(--text-primary);">4H Bias:</strong> Price within 50 pips of key level OR 150+ pips beyond BB (NAS100)</p>
-        <p><strong style="color:var(--text-primary);">30m Confirm:</strong> Candle respecting VWAP / BB bands / EMA 9 + bullish/bearish close</p>
-        <p><strong style="color:var(--text-primary);">5m Trigger:</strong> Break above/below 4-candle consolidation range</p>
-        <p><strong style="color:var(--text-primary);">1m Entry:</strong> Candle close beyond breakout level → EXECUTE</p>
-        <p style="margin-top:8px;"><strong style="color:var(--text-primary);">Exit:</strong> TP1 (50%) at 30m middle BB · TP2 (50%) at 30m opposite BB or VWAP · SL: $20 fixed</p>
-      </div>
-    </div>
+  <div class="g3">
+    <div class="card"><div class="c-hdr"><span class="c-t">Session</span></div><div class="c-v" id="sess" style="font-size:20px">—</div><div class="c-l">4 AM – 3 AM ET · Off: 3–4 AM only</div></div>
+    <div class="card"><div class="c-hdr"><span class="c-t">Used Margin</span></div><div class="c-v mono" id="um" style="font-size:20px">$0.00</div><div class="c-l">Margin in use</div></div>
+    <div class="card"><div class="c-hdr"><span class="c-t">Connection</span></div><div class="c-v" id="conn" style="font-size:20px">—</div><div id="acctInfo" style="margin-top:8px;font-family:'JetBrains Mono',monospace;font-size:11px;line-height:1.8;color:var(--t3)"></div></div>
   </div>
+  <div class="card" style="margin-bottom:24px"><div class="c-hdr"><span class="c-t">Scanner Summary</span><span class="ls" id="lst">Last scan: --</span></div><div id="qscan"></div></div>
+  <div class="card"><div class="c-hdr"><span class="c-t">Activity Log</span></div><div class="logc" id="logc"><div class="le">Bot initialized. Waiting for start command.</div></div></div>
+</div>
 
-  <!-- TRADES TAB -->
-  <div class="tab-content" id="tab-trades">
-    <div class="section-title">Active Trades</div>
-    <div class="card" style="margin-bottom:24px;">
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Instrument</th>
-              <th>Side</th>
-              <th>Entry</th>
-              <th>Lot Size</th>
-              <th>Stop Loss</th>
-              <th>TP1</th>
-              <th>TP2</th>
-              <th>Status</th>
-              <th>P&L</th>
-            </tr>
-          </thead>
-          <tbody id="activeTradesBody">
-            <tr><td colspan="9" style="text-align:center;color:var(--text-muted);padding:32px;">No active trades</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
+<!-- SCANNER -->
+<div class="tc" id="tc-sc">
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px"><div class="sec" style="margin-bottom:0">Multi-Timeframe Scanner</div><span class="ls" id="lst2">Last scan: --</span></div>
+  <div id="dscan"></div>
+</div>
 
-    <div class="section-title">Trade History</div>
-    <div class="card">
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>Instrument</th>
-              <th>Side</th>
-              <th>Entry</th>
-              <th>Exit</th>
-              <th>Lots</th>
-              <th>P&L</th>
-            </tr>
-          </thead>
-          <tbody id="tradeHistoryBody">
-            <tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:32px;">No trade history yet</td></tr>
-          </tbody>
-        </table>
-      </div>
+<!-- TRADES -->
+<div class="tc" id="tc-tr">
+  <div class="sec">Active Trades</div>
+  <div class="card" style="margin-bottom:24px"><div style="overflow-x:auto"><table><thead><tr><th>Instrument</th><th>Side</th><th>Entry</th><th>Lots</th><th>SL</th><th>TP1</th><th>TP2</th><th>TP1 Hit</th><th>P&L</th></tr></thead><tbody id="atb"><tr><td colspan="9" style="text-align:center;color:var(--t3);padding:32px">No active trades</td></tr></tbody></table></div></div>
+  <div class="sec">Trade History</div>
+  <div class="card"><div style="overflow-x:auto"><table><thead><tr><th>Time</th><th>Instrument</th><th>Side</th><th>Entry</th><th>Lots</th><th>P&L</th></tr></thead><tbody id="htb"><tr><td colspan="6" style="text-align:center;color:var(--t3);padding:32px">No trade history yet</td></tr></tbody></table></div></div>
+</div>
+
+<!-- KEY LEVELS -->
+<div class="tc" id="tc-lv">
+  <div class="sec">Key Support & Resistance Levels</div>
+  <p style="color:var(--t2);font-size:13px;margin-bottom:24px">Add your 4H and 1H key levels (back to August 2024). The bot uses these for 4H directional bias. Levels are saved with a backup file for crash safety.</p>
+  <div id="klc"></div>
+</div>
+
+<!-- CONFIG -->
+<div class="tc" id="tc-cf">
+  <div class="sec">TradeLocker Connection</div>
+  <div class="card" style="margin-bottom:24px">
+    <div class="cg">
+      <div class="cf"><label>Environment</label><select id="cEnv"><option value="https://demo.tradelocker.com">Demo</option><option value="https://live.tradelocker.com">Live</option></select></div>
+      <div class="cf"><label>Credentials</label><div id="credStatus" class="mono" style="padding:8px 12px;border:1px solid var(--bdr);border-radius:8px;background:var(--input);font-size:13px;color:var(--t2)">checking…</div></div>
+      <div class="cf"><label>Server (from Secrets)</label><div id="cSrv" class="mono" style="padding:8px 12px;border:1px solid var(--bdr);border-radius:8px;background:var(--input);font-size:13px;color:var(--t2)">—</div></div>
+      <div class="cf"><label>Email (from Secrets)</label><div id="cUsr" class="mono" style="padding:8px 12px;border:1px solid var(--bdr);border-radius:8px;background:var(--input);font-size:13px;color:var(--t2)">—</div></div>
     </div>
+    <p style="font-size:12px;color:var(--t3);margin-top:12px">Credentials are read from Replit Secrets (<span class="mono">TL_USERNAME</span>, <span class="mono">TL_PASSWORD</span>, <span class="mono">TL_SERVER</span>) and are never stored by the app. Change them in Tools → Secrets, then restart.</p>
+    <button class="btn btn-2" style="margin-top:12px" onclick="saveCfg()">Save Environment</button>
   </div>
-
-  <!-- KEY LEVELS TAB -->
-  <div class="tab-content" id="tab-levels">
-    <div class="section-title">Key Support & Resistance Levels</div>
-    <p style="color:var(--text-secondary);font-size:13px;margin-bottom:24px;">
-      Add your manually drawn key levels from the 4H and 1H timeframes (dating back to August 2024).
-      The bot uses these to determine 4H directional bias.
-    </p>
-    <div id="keyLevelsContainer"></div>
-  </div>
-
-  <!-- CONFIG TAB -->
-  <div class="tab-content" id="tab-config">
-    <div class="section-title">TradeLocker Connection</div>
-    <div class="card" style="margin-bottom:24px;">
-      <div class="config-grid">
-        <div class="config-field">
-          <label>Environment</label>
-          <select id="cfgEnv">
-            <option value="https://demo.tradelocker.com">Demo</option>
-            <option value="https://live.tradelocker.com">Live</option>
-          </select>
-        </div>
-        <div class="config-field">
-          <label>Server Name (read-only — set via TL_SERVER env var)</label>
-          <input type="text" id="cfgServer" readonly>
-        </div>
-        <div class="config-field">
-          <label>Email / Username (read-only — set via TL_USERNAME env var)</label>
-          <input type="text" id="cfgUsername" readonly>
-        </div>
-        <div class="config-field" style="opacity:0.6;">
-          <label>Password</label>
-          <input type="password" value="set via TL_PASSWORD env var" readonly>
-        </div>
-      </div>
-      <button class="btn btn-secondary" style="margin-top:16px;" onclick="saveConfig()">Save Settings</button>
-    </div>
-
-    <div class="section-title">Instrument Settings</div>
-    <div class="card" style="margin-bottom:24px;">
-      <div id="instrumentSettings"></div>
-      <button class="btn btn-secondary" style="margin-top:16px;" onclick="saveConfig()">Save Instrument Settings</button>
-    </div>
-
-    <div class="section-title">Bot Settings</div>
-    <div class="card">
-      <div class="config-grid">
-        <div class="config-field">
-          <label>Max Trades Per Day</label>
-          <input type="number" id="cfgMaxTrades" value="5" min="1" max="20">
-        </div>
-        <div class="config-field">
-          <label>Stop Loss ($)</label>
-          <input type="number" id="cfgStopLoss" value="20" min="1">
-        </div>
-      </div>
-      <button class="btn btn-secondary" style="margin-top:16px;" onclick="saveConfig()">Save Bot Settings</button>
-    </div>
-  </div>
-
+  <div class="sec">Instrument Settings</div>
+  <div class="card" style="margin-bottom:24px"><div id="iset"></div><button class="btn btn-2" style="margin-top:16px" onclick="saveCfg()">Save Instruments</button></div>
+  <div class="sec">Strategy Settings</div>
+  <div class="card" style="margin-bottom:24px"><div class="cg">
+    <div class="cf"><label>EMA Period</label><input type="number" id="sEma" value="9" min="2" max="50"></div>
+    <div class="cf"><label>BB Period</label><input type="number" id="sBbP" value="20" min="5" max="100"></div>
+    <div class="cf"><label>BB Std Dev</label><input type="number" id="sBbS" value="2" step="0.1" min="0.5" max="4"></div>
+    <div class="cf"><label>30m Level Proximity (pips)</label><input type="number" id="sProx" value="10" step="0.5" min="1"></div>
+    <div class="cf"><label>5m Consolidation Window (candles)</label><input type="number" id="sWin" value="4" min="2" max="20"></div>
+    <div class="cf"><label>TP1 Partial Close (fraction)</label><input type="number" id="sFrac" value="0.5" step="0.05" min="0.1" max="0.9"></div>
+  </div><button class="btn btn-2" style="margin-top:16px" onclick="saveCfg()">Save Strategy</button></div>
+  <div class="sec">Bot Settings</div>
+  <div class="card"><div class="cg"><div class="cf"><label>Max Trades/Day</label><input type="number" id="cMax" value="5" min="1" max="20"></div><div class="cf"><label>Scan Interval (sec)</label><input type="number" id="cInt" value="60" min="10" max="300"></div></div><button class="btn btn-2" style="margin-top:16px" onclick="saveCfg()">Save</button></div>
+</div>
 </div>
 
 <script>
-// ─── STATE ───────────────────────────────────────────────────────────────────
-let dashboardData = null;
-let pollInterval = null;
+let I=["NAS100","US30","SPX500","BTCUSD"];const A='';let D=null;
 
-const INSTRUMENTS = ["NAS100", "US30", "SPX500", "BTCUSD"];
+function sw(t){document.querySelectorAll('.tab').forEach((e,i)=>{e.classList.toggle('on',['ov','sc','tr','lv','cf'][i]===t)});document.querySelectorAll('.tc').forEach(e=>e.classList.remove('on'));document.getElementById('tc-'+t).classList.add('on')}
 
-// ─── TAB SWITCHING ───────────────────────────────────────────────────────────
-function switchTab(tab) {
-  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-  document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-  document.querySelector(`.tab[data-tab="${tab}"]`).classList.add('active');
-  document.getElementById(`tab-${tab}`).classList.add('active');
-}
+async function f(){try{const r=await fetch(A+'/api/dashboard');D=await r.json();u()}catch(e){}}
+async function startBot(){try{const r=await fetch(A+'/api/bot/start',{method:'POST'});const j=await r.json();if(j.error){al(j.error,'er');return}al('Bot started','ok');f()}catch(e){al('Failed: '+e.message,'er')}}
+async function stopBot(){try{await fetch(A+'/api/bot/stop',{method:'POST'});al('Bot stopped','wa');f()}catch(e){al('Failed: '+e.message,'er')}}
+async function saveCfg(){const c={environment:$('cEnv').value,max_trades_per_day:+$('cMax').value,scan_interval_seconds:+$('cInt').value,strategy:{ema_period:+$('sEma').value,bb_period:+$('sBbP').value,bb_std_dev:+$('sBbS').value,confirmation_proximity_pips:+$('sProx').value,consolidation_window:+$('sWin').value,tp1_partial_fraction:+$('sFrac').value},instruments:{}};I.forEach(i=>{const l=$(`cl-${i}`),b=$(`cb-${i}`),k=$(`ck-${i}`),p=$(`cp-${i}`);if(l)c.instruments[i]={lot_size:+l.value,bb_extension_pips:+(b?.value||150),key_level_proximity_pips:+(k?.value||50),pip_value_per_lot:+(p?.value||0.1)}});try{await fetch(A+'/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});al('Config saved','ok')}catch(e){al('Save failed','er')}}
+async function addKL(i,t,p){try{await fetch(A+`/api/key-levels/${i}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:t,price:p})});f();al(`Added ${t} ${p} for ${i}`,'ok')}catch(e){}}
+async function rmKL(i,t,x){try{await fetch(A+`/api/key-levels/${i}/${t}/${x}`,{method:'DELETE'});f()}catch(e){}}
+function $(id){return document.getElementById(id)}
+const F=n=>`$${(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
 
-// ─── API CALLS ───────────────────────────────────────────────────────────────
-const API = '';  // Same origin — change if hosted separately
-
-function getApiKey() {
-  let k = localStorage.getItem('dashboard_api_key');
-  while (!k) {
-    k = window.prompt('Enter dashboard API key (DASHBOARD_API_KEY env var):');
-    if (k) localStorage.setItem('dashboard_api_key', k);
-  }
-  return k;
-}
-
-async function apiFetch(path, opts = {}) {
-  const headers = { ...(opts.headers || {}), 'X-API-Key': getApiKey() };
-  const res = await fetch(`${API}${path}`, { ...opts, headers });
-  if (res.status === 401) {
-    localStorage.removeItem('dashboard_api_key');
-    alert('Invalid API key. Please reload and try again.');
-    throw new Error('Unauthorized');
-  }
-  return res;
-}
-
-async function fetchDashboard() {
-  try {
-    const res = await apiFetch('/api/dashboard');
-    dashboardData = await res.json();
-    updateUI();
-  } catch (e) {
-    console.error('Dashboard fetch error:', e);
-  }
-}
-
-async function startBot() {
-  try {
-    const res = await apiFetch(`/api/bot/start`, { method: 'POST' });
-    const data = await res.json();
-    addLog('Bot started', 'trade');
-    document.getElementById('startBtn').style.display = 'none';
-    document.getElementById('stopBtn').style.display = 'flex';
-    fetchDashboard();
-  } catch (e) {
-    addLog('Failed to start bot: ' + e.message, 'error');
-  }
-}
-
-async function stopBot() {
-  try {
-    const res = await apiFetch(`/api/bot/stop`, { method: 'POST' });
-    addLog('Bot stopped', 'warn');
-    document.getElementById('startBtn').style.display = 'flex';
-    document.getElementById('stopBtn').style.display = 'none';
-    fetchDashboard();
-  } catch (e) {
-    addLog('Failed to stop bot: ' + e.message, 'error');
-  }
-}
-
-async function saveConfig() {
-  const config = {
-    environment: document.getElementById('cfgEnv').value,
-    max_trades_per_day: parseInt(document.getElementById('cfgMaxTrades').value),
-    instruments: {},
-  };
-
-  INSTRUMENTS.forEach(inst => {
-    const lotEl = document.getElementById(`cfg-lot-${inst}`);
-    const bbEl = document.getElementById(`cfg-bb-${inst}`);
-    const klEl = document.getElementById(`cfg-kl-${inst}`);
-    if (lotEl) {
-      config.instruments[inst] = {
-        lot_size: parseFloat(lotEl.value),
-        bb_extension_pips: parseFloat(bbEl?.value || 150),
-        key_level_proximity_pips: parseFloat(klEl?.value || 50),
-        stop_loss_dollars: parseFloat(document.getElementById('cfgStopLoss')?.value || 20),
-      };
-    }
-  });
-
-  try {
-    await apiFetch(`/api/config`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(config),
-    });
-    addLog('Configuration saved', 'trade');
-  } catch (e) {
-    addLog('Failed to save config: ' + e.message, 'error');
-  }
-}
-
-async function addKeyLevel(instrument, type, price) {
-  try {
-    await apiFetch(`/api/key-levels/${instrument}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type, price }),
-    });
-    fetchDashboard();
-    addLog(`Added ${type} level ${price} for ${instrument}`, 'trade');
-  } catch (e) {
-    addLog('Failed to add level: ' + e.message, 'error');
-  }
-}
-
-async function removeKeyLevel(instrument, type, index) {
-  try {
-    await apiFetch(`/api/key-levels/${instrument}/${type}/${index}`, { method: 'DELETE' });
-    fetchDashboard();
-  } catch (e) {
-    addLog('Failed to remove level: ' + e.message, 'error');
-  }
-}
-
-// ─── UI UPDATES ──────────────────────────────────────────────────────────────
-function updateUI() {
-  if (!dashboardData) return;
-  const d = dashboardData;
-
+function u(){
+  if(!D)return;const d=D,ts=d.trade_status||{},ac=ts.account||{},ai=ts.account_info||{};
+  // Instrument list follows the server config (so adding one in config shows up here)
+  if(d.config?.instruments){const ks=Object.keys(d.config.instruments);if(ks.length)I=ks}
   // Status
-  const badge = document.getElementById('statusBadge');
-  const statusText = document.getElementById('statusText');
-  if (d.running) {
-    badge.className = 'status-badge online';
-    statusText.textContent = 'RUNNING';
-    document.getElementById('startBtn').style.display = 'none';
-    document.getElementById('stopBtn').style.display = 'flex';
-  } else {
-    badge.className = 'status-badge offline';
-    statusText.textContent = 'OFFLINE';
-    document.getElementById('startBtn').style.display = 'flex';
-    document.getElementById('stopBtn').style.display = 'none';
-  }
-
-  // Overview cards
-  const ts = d.trade_status || {};
-
-  // Account balance
-  const balEl = document.getElementById('accountBalance');
-  const balLabel = document.getElementById('accountBalanceLabel');
-  if (ts.connected && ts.account_balance != null) {
-    balEl.textContent = '$' + parseFloat(ts.account_balance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    balEl.style.color = 'var(--green)';
-    balLabel.textContent = 'Live account equity';
-  } else {
-    balEl.textContent = '—';
-    balEl.style.color = 'var(--text-muted)';
-    balLabel.textContent = ts.connected ? 'Balance unavailable' : 'Connect to view balance';
-  }
-
-  document.getElementById('tradesToday').innerHTML =
-    `${ts.trades_today || 0}<span style="font-size:16px;color:var(--text-muted);font-weight:400;"> / ${ts.max_trades || 5}</span>`;
-  document.getElementById('sessionStatus').textContent = d.session_active ? '● OPEN' : '○ CLOSED';
-  document.getElementById('sessionStatus').style.color = d.session_active ? 'var(--green)' : 'var(--text-muted)';
-  document.getElementById('activePositions').textContent = (ts.active_trades || []).length;
-
-  // Scanner
-  updateScanner('scannerQuick');
-  updateScanner('scannerFull');
-
-  // Active trades
-  updateActiveTrades(ts.active_trades || []);
-
-  // Trade history
-  updateTradeHistory(ts.trade_history || []);
-
-  // Key levels
-  updateKeyLevels(d.key_levels || {});
-
-  // Config
-  updateConfigUI(d.config || {});
+  const bd=$('badge'),st=$('stxt');
+  if(d.running){bd.className='badge on';st.textContent='RUNNING';$('goBtn').style.display='none';$('stBtn').style.display='flex'}
+  else{bd.className='badge off';st.textContent='OFFLINE';$('goBtn').style.display='flex';$('stBtn').style.display='none'}
+  // Cards
+  $('tday').innerHTML=`${ts.trades_today||0}<span style="font-size:16px;color:var(--t3);font-weight:400"> / ${ts.max_trades||5}</span>`;
+  $('sess').textContent=d.session_active?'● ACTIVE':'○ CLOSED';$('sess').style.color=d.session_active?'var(--g)':'var(--t3)';
+  $('apos').textContent=(ts.active_trades||[]).length;
+  $('bal').textContent=F(ac.balance);$('eq').textContent=F(ac.equity);$('fm').textContent=F(ac.free_margin);$('um').textContent=F(ac.used_margin);
+  // Connection
+  const ce=$('conn'),aid=$('acctInfo');
+  if(ts.connected){ce.textContent='● CONNECTED';ce.style.color='var(--g)';let info='';if(ai.account_id)info+=`<div>Account: <span style="color:var(--t1)">#${ai.account_id}</span></div>`;if(ai.account_name)info+=`<div>Name: <span style="color:var(--t1)">${ai.account_name}</span></div>`;if(ai.server)info+=`<div>Server: <span style="color:var(--t1)">${ai.server}</span></div>`;if(ai.environment)info+=`<div>Env: <span style="color:var(--t1)">${ai.environment.includes('demo')?'DEMO':'LIVE'}</span></div>`;aid.innerHTML=info}
+  else{ce.textContent='○ DISCONNECTED';ce.style.color='var(--t3)';aid.innerHTML='Not connected'}
+  // Scanners
+  rqs(d.scan_results||{});rds(d.scan_results||{});
+  // Trades
+  uat(ts.active_trades||[]);uht(ts.trade_history||[]);ukl(d.key_levels||{});uci(d.config||{});
+  // Scan time
+  let lt=null;Object.values(d.scan_results||{}).forEach(s=>{if(s.timestamp&&(!lt||s.timestamp>lt))lt=s.timestamp});
+  const ss=lt?new Date(lt).toLocaleTimeString():'--';document.querySelectorAll('.ls').forEach(e=>e.textContent=`Last scan: ${ss}`);
 }
 
-function updateScanner(containerId) {
-  const container = document.getElementById(containerId);
-  if (!container || !dashboardData) return;
+// Quick summary
+function rqs(sc){const el=$('qscan');if(!el)return;let h='';
+  I.forEach(i=>{const s=sc[i];if(!s||!s['4h']){h+=`<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--bdr)"><span style="font-weight:700;width:80px">${i}</span><span class="chip ch-n">WAITING</span></div>`;return}
+    const b=s['4h'].bias,c=s['30m']?.confirmed,t=s['5m']?.triggered,e=s['1m']?.confirmed;
+    const st=[b?'ok':'',c?'ok':(b?'go':''),t?'ok':(c?'go':''),e?'ok':(t?'go':'')];
+    const lb=['4H','30m','5m','1m'];
+    h+=`<div style="display:flex;align-items:center;gap:16px;padding:14px 0;border-bottom:1px solid var(--bdr)">
+      <span style="font-weight:700;width:80px">${i}</span>
+      <span class="mono" style="font-size:13px;color:var(--t2);width:90px">${s.price||'—'}</span>
+      ${b?`<span class="chip ${b==='LONG'?'ch-l':'ch-s'}">${b}</span>`:'<span class="chip ch-n">NO BIAS</span>'}
+      <div style="display:flex;align-items:center;gap:2px;flex:1;max-width:240px">${st.map((x,j)=>`<div style="display:flex;flex-direction:column;align-items:center;flex:1;gap:2px"><span style="font-size:9px;color:var(--t3)">${lb[j]}</span><div style="width:100%;height:5px;border-radius:3px" class="ps ${x}"></div></div>${j<3?'<span style="color:var(--t3);font-size:8px;margin-top:10px">›</span>':''}`).join('')}</div>
+      <span class="chip ${e?'ch-a':t?'ch-a':c?'ch-i':b?'ch-p':'ch-n'}" style="min-width:140px;justify-content:center">${s.overall||'IDLE'}</span>
+    </div>`});
+  el.innerHTML=h||'<div style="color:var(--t3);padding:16px">Bot not scanning — press Start</div>'}
 
-  const scans = dashboardData.scan_results || {};
-  let html = '';
-
-  INSTRUMENTS.forEach(inst => {
-    const s = scans[inst] || {};
-    html += `<div class="scanner-row">
-      <div class="scanner-instrument">${inst}</div>
-      <div>${signalChip(s['4h_bias'] || '—')}</div>
-      <div>${signalChip(s['30m_confirm'] || '—')}</div>
-      <div>${signalChip(s['5m_trigger'] || '—')}</div>
-      <div>${signalChip(s['1m_confirm'] || '—')}</div>
-      <div>${statusChip(s)}</div>
-    </div>`;
-  });
-
-  container.innerHTML = html;
-}
-
-function signalChip(value) {
-  if (!value || value === '—' || value === 'NO DATA') return `<span class="signal-chip signal-neutral">${value || '—'}</span>`;
-  if (value === 'LONG') return `<span class="signal-chip signal-long">LONG</span>`;
-  if (value === 'SHORT') return `<span class="signal-chip signal-short">SHORT</span>`;
-  if (value === 'YES') return `<span class="signal-chip signal-long">✓</span>`;
-  if (value === 'NO') return `<span class="signal-chip signal-neutral">✗</span>`;
-  if (value === 'NEUTRAL') return `<span class="signal-chip signal-neutral">—</span>`;
-  if (value.startsWith('BREAKOUT')) return `<span class="signal-chip signal-active">${value}</span>`;
-  if (value === 'ENTRY!') return `<span class="signal-chip signal-active">ENTRY!</span>`;
-  return `<span class="signal-chip signal-neutral">${value}</span>`;
-}
-
-function statusChip(scan) {
-  if (scan['1m_confirm'] === 'ENTRY!') return `<span class="signal-chip signal-active">EXECUTING</span>`;
-  if (scan['5m_trigger'] && scan['5m_trigger'] !== 'NO' && scan['5m_trigger'] !== '—') return `<span class="signal-chip signal-active">WATCHING</span>`;
-  if (scan['4h_bias'] === 'LONG' || scan['4h_bias'] === 'SHORT') return `<span class="signal-chip signal-neutral">SCANNING</span>`;
-  return `<span class="signal-chip signal-neutral">IDLE</span>`;
-}
-
-function updateActiveTrades(trades) {
-  const tbody = document.getElementById('activeTradesBody');
-  if (trades.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--text-muted);padding:32px;">No active trades</td></tr>';
-    return;
-  }
-  tbody.innerHTML = trades.map(t => `<tr>
-    <td class="mono">${t.instrument}</td>
-    <td class="${t.side === 'buy' ? 'side-buy' : 'side-sell'}">${t.side}</td>
-    <td class="mono">${parseFloat(t.entry_price).toFixed(2)}</td>
-    <td class="mono">${t.lot_size}</td>
-    <td class="mono">${parseFloat(t.stop_loss_price).toFixed(2)}</td>
-    <td class="mono">${parseFloat(t.tp1_price).toFixed(2)}</td>
-    <td class="mono">${parseFloat(t.tp2_price).toFixed(2)}</td>
-    <td><span class="signal-chip signal-active">${t.status}</span></td>
-    <td class="mono ${t.pnl >= 0 ? 'pnl-positive' : 'pnl-negative'}">${t.pnl >= 0 ? '+' : ''}$${parseFloat(t.pnl).toFixed(2)}</td>
-  </tr>`).join('');
-}
-
-function updateTradeHistory(trades) {
-  const tbody = document.getElementById('tradeHistoryBody');
-  if (trades.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:32px;">No trade history yet</td></tr>';
-    return;
-  }
-  tbody.innerHTML = trades.slice().reverse().map(t => `<tr>
-    <td class="mono" style="font-size:11px;">${t.entry_time ? new Date(t.entry_time).toLocaleString() : '—'}</td>
-    <td class="mono">${t.instrument}</td>
-    <td class="${t.side === 'buy' ? 'side-buy' : 'side-sell'}">${t.side}</td>
-    <td class="mono">${parseFloat(t.entry_price).toFixed(2)}</td>
-    <td class="mono">—</td>
-    <td class="mono">${t.lot_size}</td>
-    <td class="mono ${t.pnl >= 0 ? 'pnl-positive' : 'pnl-negative'}">${t.pnl >= 0 ? '+' : ''}$${parseFloat(t.pnl).toFixed(2)}</td>
-  </tr>`).join('');
-}
-
-function updateKeyLevels(levels) {
-  const container = document.getElementById('keyLevelsContainer');
-  let html = '';
-
-  INSTRUMENTS.forEach(inst => {
-    const l = levels[inst] || { support: [], resistance: [] };
-    html += `<div class="card level-section">
-      <div class="level-instrument-title">${inst}</div>
-
-      <div class="level-group-label" style="color:var(--green);">Support Levels</div>
-      <div class="level-group">
-        ${l.support.length ? l.support.map((p, i) => `
-          <span class="level-tag support mono">
-            ${parseFloat(p).toFixed(1)}
-            <span class="remove" onclick="removeKeyLevel('${inst}','support',${i})">×</span>
-          </span>`).join('') : '<span style="color:var(--text-muted);font-size:12px;">None set</span>'}
+// Detailed scanner
+function rds(sc){const el=$('dscan');if(!el)return;let h='';
+  I.forEach(i=>{const s=sc[i];if(!s||!s['4h']){h+=`<div class="si"><div class="si-h"><span class="si-n">${i}</span><span class="chip ch-n">WAITING</span></div></div>`;return}
+    const h4=s['4h']||{},m30=s['30m']||{},m5=s['5m']||{},m1=s['1m']||{},b=h4.bias;
+    const st=[b?'ok':'',m30.confirmed?'ok':(b?'go':''),m5.triggered?'ok':(m30.confirmed?'go':''),m1.confirmed?'ok':(m5.triggered?'go':'')];
+    h+=`<div class="si">
+      <div class="si-h"><div style="display:flex;align-items:center;gap:16px"><span class="si-n">${i}</span><span class="si-p">${s.price||'—'}</span></div>
+        <div style="display:flex;align-items:center;gap:8px">${b?`<span class="chip ${b==='LONG'?'ch-l':'ch-s'}">${b}</span>`:''}<span class="chip ${m1.confirmed?'ch-a':m5.triggered?'ch-a':m30.confirmed?'ch-i':b?'ch-p':'ch-n'}">${s.overall||'IDLE'}</span></div></div>
+      <div class="tf-g">
+        <div class="tf"><div class="tf-l">4H Bias ${b?`<span class="chip ${b==='LONG'?'ch-l':'ch-s'}" style="font-size:10px;padding:2px 8px">${b}</span>`:'<span class="chip ch-n" style="font-size:10px;padding:2px 8px">NEUTRAL</span>'}</div>${r4(h4)}</div>
+        <div class="tf"><div class="tf-l">30m Confirm ${m30.confirmed?'<span class="chip ch-l" style="font-size:10px;padding:2px 8px">✓ YES</span>':'<span class="chip ch-n" style="font-size:10px;padding:2px 8px">✗ NO</span>'}</div>${r30(m30)}</div>
+        <div class="tf"><div class="tf-l">5m Trigger ${m5.triggered?'<span class="chip ch-a" style="font-size:10px;padding:2px 8px">BREAKOUT</span>':'<span class="chip ch-n" style="font-size:10px;padding:2px 8px">WAITING</span>'}</div>${r5(m5)}</div>
+        <div class="tf"><div class="tf-l">1m Entry ${m1.confirmed?'<span class="chip ch-a" style="font-size:10px;padding:2px 8px">ENTRY!</span>':'<span class="chip ch-n" style="font-size:10px;padding:2px 8px">WAITING</span>'}</div>${r1(m1)}</div>
       </div>
+      <div class="pipe"><span style="font-size:10px;color:var(--t3);margin-right:8px">4H</span>${st.map((x,j)=>`<div class="ps ${x}"></div>${j<3?'<span class="pa">→</span>':''}`).join('')}<span style="font-size:10px;color:var(--t3);margin-left:8px">ENTRY</span></div>
+    </div>`});
+  el.innerHTML=h}
 
-      <div class="level-group-label" style="color:var(--red);">Resistance Levels</div>
-      <div class="level-group">
-        ${l.resistance.length ? l.resistance.map((p, i) => `
-          <span class="level-tag resistance mono">
-            ${parseFloat(p).toFixed(1)}
-            <span class="remove" onclick="removeKeyLevel('${inst}','resistance',${i})">×</span>
-          </span>`).join('') : '<span style="color:var(--text-muted);font-size:12px;">None set</span>'}
-      </div>
+function r4(h){const d=h.details||{};if(!d.price)return'<div class="tf-s" style="color:var(--t3)">No data</div>';
+  let o=`<div class="td"><div>EMA 9: <span class="v">${d.ema9}</span> <span class="${d.price_vs_ema==='ABOVE'?'hi':'lo'}">${d.price_vs_ema} ${Math.abs(d.dist_ema)}p</span></div>`;
+  o+=`<div>BB: <span class="lo">${d.bb_lower}</span> · <span class="v">${d.bb_middle}</span> · <span class="hi">${d.bb_upper}</span></div>`;
+  o+=`<div>BB%: <span class="${d.bb_pct>80?'hi':d.bb_pct<20?'lo':'v'}">${d.bb_pct}%</span> W: <span class="v">${d.bb_width}</span></div>`;
+  o+=d.nearest_support!=null?`<div>S: <span class="hi">${d.nearest_support}</span> <span class="${d.nearest_support_dist<=50?'hi':'v'}">${d.nearest_support_dist}p</span></div>`:'<div>S: <span class="w">none set</span></div>';
+  o+=d.nearest_resistance!=null?`<div>R: <span class="lo">${d.nearest_resistance}</span> <span class="${d.nearest_resistance_dist<=50?'lo':'v'}">${d.nearest_resistance_dist}p</span></div>`:'<div>R: <span class="w">none set</span></div>';
+  o+='</div>';
+  if(h.reasons?.length)o+=`<div class="tf-s" style="margin-top:6px">${h.reasons.map(r=>`<div style="color:var(--g)">✓ ${r}</div>`).join('')}</div>`;
+  if(h.no_reasons?.length)o+=`<div class="tf-s" style="margin-top:6px">${h.no_reasons.map(r=>`<div style="color:var(--t3)">✗ ${r}</div>`).join('')}</div>`;
+  return o}
 
-      <div class="add-level-row">
-        <select id="level-type-${inst}" style="width:120px;">
-          <option value="support">Support</option>
-          <option value="resistance">Resistance</option>
-        </select>
-        <input type="number" id="level-price-${inst}" placeholder="Price level" step="0.1" style="width:160px;">
-        <button class="btn btn-secondary" onclick="handleAddLevel('${inst}')">+ Add</button>
-      </div>
-    </div>`;
-  });
+function r30(m){const d=m.details||{};if(!d.price)return`<div class="tf-s">${m.status||'Waiting'}</div>`;
+  let o=`<div class="td"><div>Price: <span class="v">${d.price}</span> <span class="${d.candle==='BULLISH'?'hi':'lo'}">${d.candle}</span></div>`;
+  if(d.levels)Object.entries(d.levels).forEach(([n,info])=>{o+=`<div>${info.respecting?'<span class="hi">✓</span>':'<span class="v">·</span>'} ${n}: <span class="${info.respecting?'hi':'v'}">${info.value}</span> <span class="v">(${info.dist>0?'+':''}${info.dist})</span></div>`});
+  o+='</div>';
+  if(d.respecting?.length)o+=`<div class="tf-s" style="color:var(--g);margin-top:6px">Respecting: <strong>${d.respecting.join(', ')}</strong></div>`;
+  o+=`<div class="tf-s" style="margin-top:4px;font-size:11px">${m.status||''}</div>`;return o}
 
-  container.innerHTML = html;
+function r5(m){const d=m.details||{};if(!d.price)return`<div class="tf-s">${m.status||'Waiting'}</div>`;
+  let o=`<div class="td"><div>Price: <span class="v">${d.price}</span></div><div>Range: <span class="hi">${d.range_high}</span> — <span class="lo">${d.range_low}</span></div><div>Size: <span class="v">${d.range_size}p</span></div>`;
+  if(d.inside_range){o+=`<div class="w">◆ Inside consolidation</div><div>Break ↑: <span class="v">${Math.abs(d.dist_above_range)}p</span></div><div>Break ↓: <span class="v">${Math.abs(d.dist_below_range)}p</span></div>`}
+  else if(d.dist_above_range>0)o+=`<div class="hi">▲ Broke above +${d.dist_above_range}p</div>`;
+  else o+=`<div class="lo">▼ Broke below ${Math.abs(d.dist_below_range)}p</div>`;
+  o+='</div>';o+=`<div class="tf-s" style="margin-top:4px;font-size:11px">${m.status||''}</div>`;return o}
+
+function r1(m){const d=m.details||{};if(!d.price)return`<div class="tf-s">${m.status||'Waiting'}</div>`;
+  return`<div class="td"><div>Price: <span class="v">${d.price}</span> <span class="${d.candle==='BULLISH'?'hi':'lo'}">${d.candle}</span></div></div><div class="tf-s" style="margin-top:4px;font-size:11px">${m.status||''}</div>`}
+
+// Trades
+function uat(t){const b=$('atb');if(!t.length){b.innerHTML='<tr><td colspan="9" style="text-align:center;color:var(--t3);padding:32px">No active trades</td></tr>';return}
+  b.innerHTML=t.map(x=>`<tr><td class="mono">${x.instrument}</td><td style="color:var(${x.side==='buy'?'--g':'--r'});font-weight:600;text-transform:uppercase;font-size:11px">${x.side}</td><td class="mono">${(+x.entry_price).toFixed(2)}</td><td class="mono">${x.lot_size}</td><td class="mono">${(+x.stop_loss).toFixed(2)}</td><td class="mono">${(+x.tp1).toFixed(2)}</td><td class="mono">${(+x.tp2).toFixed(2)}</td><td>${x.tp1_hit?'<span class="chip ch-l">YES</span>':'<span class="chip ch-n">NO</span>'}</td><td class="mono ${x.pnl>=0?'pnl-p':'pnl-n'}">${x.pnl>=0?'+':''}$${(+x.pnl).toFixed(2)}</td></tr>`).join('')}
+
+function uht(t){const b=$('htb');if(!t.length){b.innerHTML='<tr><td colspan="6" style="text-align:center;color:var(--t3);padding:32px">No trade history yet</td></tr>';return}
+  b.innerHTML=t.slice().reverse().map(x=>`<tr><td class="mono" style="font-size:11px">${x.entry_time?new Date(x.entry_time).toLocaleString():'—'}</td><td class="mono">${x.instrument}</td><td style="color:var(${x.side==='buy'?'--g':'--r'});font-weight:600;text-transform:uppercase;font-size:11px">${x.side}</td><td class="mono">${(+x.entry_price).toFixed(2)}</td><td class="mono">${x.lot_size}</td><td class="mono ${(x.pnl||0)>=0?'pnl-p':'pnl-n'}">${(x.pnl||0)>=0?'+':''}$${(+(x.pnl||0)).toFixed(2)}</td></tr>`).join('')}
+
+// Key levels
+function ukl(lv){const c=$('klc');let h='';
+  I.forEach(i=>{const l=lv[i]||{support:[],resistance:[]};
+    h+=`<div class="card" style="margin-bottom:24px"><div style="font-weight:600;font-size:15px;margin-bottom:12px">${i}</div>
+      <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;color:var(--g);margin-bottom:4px">Support (${l.support.length})</div>
+      <div class="lev">${l.support.length?l.support.map((p,x)=>`<span class="lt sup mono">${(+p).toFixed(1)}<span class="rm" onclick="rmKL('${i}','support',${x})">×</span></span>`).join(''):'<span style="color:var(--t3);font-size:12px">None set</span>'}</div>
+      <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;color:var(--r);margin-bottom:4px">Resistance (${l.resistance.length})</div>
+      <div class="lev">${l.resistance.length?l.resistance.map((p,x)=>`<span class="lt res mono">${(+p).toFixed(1)}<span class="rm" onclick="rmKL('${i}','resistance',${x})">×</span></span>`).join(''):'<span style="color:var(--t3);font-size:12px">None set</span>'}</div>
+      <div class="add-r"><select id="lt-${i}" style="width:120px"><option value="support">Support</option><option value="resistance">Resistance</option></select><input type="number" id="lp-${i}" placeholder="Price" step="0.1" style="width:140px"><button class="btn btn-2" onclick="hAL('${i}')">+ Add</button></div>
+    </div>`});c.innerHTML=h}
+function hAL(i){const t=$(`lt-${i}`).value,p=+$(`lp-${i}`).value;if(!isNaN(p)&&p>0){addKL(i,t,p);$(`lp-${i}`).value=''}}
+
+function uci(cfg){if(!cfg?.instruments)return;const c=$('iset');let h='';
+  Object.entries(cfg.instruments).forEach(([n,i])=>{h+=`<div style="margin-bottom:16px;padding-bottom:16px;border-bottom:1px solid var(--bdr)"><div style="font-weight:600;margin-bottom:12px">${n}</div><div class="cg">
+    <div class="cf"><label>Lot Size</label><input type="number" id="cl-${n}" value="${i.lot_size||0.01}" step="0.01" min="0.01"></div>
+    <div class="cf"><label>BB Extension (pips)</label><input type="number" id="cb-${n}" value="${i.bb_extension_pips||150}" step="1"></div>
+    <div class="cf"><label>Key Level Proximity (pips)</label><input type="number" id="ck-${n}" value="${i.key_level_proximity_pips||50}" step="1"></div>
+    <div class="cf"><label>Pip Value / Lot ($)</label><input type="number" id="cp-${n}" value="${i.pip_value_per_lot||0.1}" step="0.01" min="0.01"></div>
+  </div></div>`});c.innerHTML=h}
+
+function al(msg,type=''){const c=$('logc'),e=document.createElement('div');e.className=`le ${type}`;e.textContent=`${new Date().toLocaleTimeString()} ${msg}`;c.appendChild(e);c.scrollTop=c.scrollHeight}
+
+// Fetch server logs periodically
+async function fetchLogs(){try{const r=await fetch(A+'/api/logs?n=30');const d=await r.json();const c=$('logc');if(d.logs&&d.logs.length){c.innerHTML=d.logs.map(l=>{const cls=l.includes('ERROR')?'er':l.includes('WARNING')?'wa':l.includes('EXECUTED')||l.includes('Connected')?'ok':'';return`<div class="le ${cls}">${l}</div>`}).join('');c.scrollTop=c.scrollHeight}}catch(e){}}
+
+async function init(){
+  await f();
+  try{const r=await fetch(A+'/api/config');const c=await r.json();$('cEnv').value=c.environment||'https://demo.tradelocker.com';$('cUsr').textContent=c.username||'— not set —';$('cSrv').textContent=c.server||'— not set —';
+    const cs=$('credStatus');if(c.credentials_set){cs.textContent='✓ Set via Replit Secrets';cs.style.color='var(--g)'}else{cs.textContent='✗ Missing — add TL_USERNAME / TL_PASSWORD / TL_SERVER in Secrets';cs.style.color='var(--r)'}
+    $('cMax').value=c.max_trades_per_day||5;$('cInt').value=c.scan_interval_seconds||60;
+    const s=c.strategy||{};if(s.ema_period)$('sEma').value=s.ema_period;if(s.bb_period)$('sBbP').value=s.bb_period;if(s.bb_std_dev)$('sBbS').value=s.bb_std_dev;if(s.confirmation_proximity_pips)$('sProx').value=s.confirmation_proximity_pips;if(s.consolidation_window)$('sWin').value=s.consolidation_window;if(s.tp1_partial_fraction)$('sFrac').value=s.tp1_partial_fraction}catch(e){}
+  setInterval(f,5000);
+  setInterval(fetchLogs,10000);
 }
-
-function handleAddLevel(inst) {
-  const type = document.getElementById(`level-type-${inst}`).value;
-  const price = parseFloat(document.getElementById(`level-price-${inst}`).value);
-  if (!isNaN(price) && price > 0) {
-    addKeyLevel(inst, type, price);
-    document.getElementById(`level-price-${inst}`).value = '';
-  }
-}
-
-function updateConfigUI(config) {
-  if (!config) return;
-
-  // Instrument settings
-  const container = document.getElementById('instrumentSettings');
-  if (container && config.instruments) {
-    let html = '';
-    Object.entries(config.instruments).forEach(([name, icfg]) => {
-      html += `<div style="margin-bottom:16px;padding-bottom:16px;border-bottom:1px solid var(--border);">
-        <div style="font-weight:600;margin-bottom:12px;">${name}</div>
-        <div class="config-grid">
-          <div class="config-field">
-            <label>Lot Size</label>
-            <input type="number" id="cfg-lot-${name}" value="${icfg.lot_size || 0.01}" step="0.01" min="0.01">
-          </div>
-          <div class="config-field">
-            <label>BB Extension (pips)</label>
-            <input type="number" id="cfg-bb-${name}" value="${icfg.bb_extension_pips || 150}" step="1">
-          </div>
-          <div class="config-field">
-            <label>Key Level Proximity (pips)</label>
-            <input type="number" id="cfg-kl-${name}" value="${icfg.key_level_proximity_pips || 50}" step="1">
-          </div>
-        </div>
-      </div>`;
-    });
-    container.innerHTML = html;
-  }
-}
-
-// ─── LOGGING ─────────────────────────────────────────────────────────────────
-function addLog(message, type = '') {
-  const container = document.getElementById('logContainer');
-  const now = new Date().toLocaleTimeString();
-  const entry = document.createElement('div');
-  entry.className = `log-entry ${type}`;
-  entry.innerHTML = `<span class="time mono">${now}</span>${message}`;
-  container.appendChild(entry);
-  container.scrollTop = container.scrollHeight;
-}
-
-// ─── INIT ────────────────────────────────────────────────────────────────────
-async function init() {
-  await fetchDashboard();
-
-  // Load config into form
-  try {
-    const res = await apiFetch(`/api/config`);
-    const cfg = await res.json();
-    document.getElementById('cfgEnv').value = cfg.environment || 'https://demo.tradelocker.com';
-    const u = document.getElementById('cfgUsername'); if (u) u.value = cfg.username || '';
-    const s = document.getElementById('cfgServer'); if (s) s.value = cfg.server || '';
-    document.getElementById('cfgMaxTrades').value = cfg.max_trades_per_day || 5;
-  } catch (e) {}
-
-  // Poll every 5 seconds
-  pollInterval = setInterval(fetchDashboard, 5000);
-}
-
 init();
 </script>
 </body>

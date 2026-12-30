@@ -10,7 +10,11 @@ __pycache__/
 .venv/
 venv/
 
-# Local state
+# Local runtime state (never commit)
 key_levels.json
+key_levels.json.bak
+state.json
+bot_config.json.bak
+*.tmp
 *.log
-zipFile.zip
+*.zip

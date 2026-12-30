@@ -6,25 +6,40 @@
       "lot_size": 0.01,
       "bb_extension_pips": 150,
       "key_level_proximity_pips": 50,
-      "stop_loss_dollars": 20
+      "stop_loss_dollars": 20,
+      "pip_value_per_lot": 0.1
     },
     "US30": {
       "lot_size": 0.01,
       "bb_extension_pips": 150,
       "key_level_proximity_pips": 50,
-      "stop_loss_dollars": 20
+      "stop_loss_dollars": 20,
+      "pip_value_per_lot": 0.1
     },
     "SPX500": {
       "lot_size": 0.01,
       "bb_extension_pips": 150,
       "key_level_proximity_pips": 50,
-      "stop_loss_dollars": 20
+      "stop_loss_dollars": 20,
+      "pip_value_per_lot": 0.1
     },
     "BTCUSD": {
       "lot_size": 0.001,
       "bb_extension_pips": 500,
       "key_level_proximity_pips": 200,
-      "stop_loss_dollars": 20
+      "stop_loss_dollars": 20,
+      "pip_value_per_lot": 1.0
     }
+  },
+  "scan_interval_seconds": 60,
+  "strategy": {
+    "ema_period": 9,
+    "bb_period": 20,
+    "bb_std_dev": 2.0,
+    "confirmation_proximity_pips": 10.0,
+    "consolidation_window": 4,
+    "tp1_partial_fraction": 0.5,
+    "fill_poll_seconds": 2.0,
+    "fill_timeout_seconds": 30.0
   }
 }

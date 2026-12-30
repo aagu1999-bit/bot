@@ -1,101 +1,62 @@
-# MTF Trading Bot — BB + EMA 9 Strategy
+# MTF Trading Bot — BB + EMA 9 (v2.1)
 
-## Strategy Summary
+Multi-timeframe day-trading bot for **NAS100, US30, SPX500, BTCUSD** on TradeLocker, using
+Bollinger Bands (20/2), EMA 9 and daily-reset VWAP.
 
-Multi-timeframe day trading bot for indices (NAS100, US30, SPX500) using Bollinger Bands (20/2), EMA 9, and VWAP.
+## Strategy
 
-**Entry Logic:**
-1. **4H Bias** — Price within 50 pips of a manually-set key level OR 150+ pips beyond BB (overextension)
-2. **30m Confirmation** — Candle respecting VWAP/BB/EMA 9 with directional close
-3. **5m Trigger** — Breakout above/below 4-candle consolidation range
-4. **1m Entry** — Candle closes beyond the 5m breakout level → EXECUTE
+| Stage | Rule |
+|---|---|
+| **4H bias** | Price within *N* pips of a key support/resistance you entered, **or** overextended *M* pips beyond the BB |
+| **30m confirm** | Last candle respecting a direction-appropriate level (longs: lower/middle BB, EMA 9, VWAP · shorts: upper/middle BB, EMA 9, VWAP) and closing in the bias direction |
+| **5m trigger** | Close beyond the 4-candle consolidation range |
+| **1m entry** | Close beyond the 5m breakout level → market order |
+| **Exit** | 50% closed by the bot at the 30m middle BB (TP1); remainder rides to the broker-side TP2 (30m opposite BB or VWAP, whichever is nearer). SL = fixed $ risk. |
 
-**Exit Logic:**
-- TP1 (50%): 30m middle Bollinger Band
-- TP2 (50%): 30m opposite BB or VWAP (whichever hits first)
-- Stop Loss: $20 fixed
+Session: 4 AM – 3 AM ET (only 3–4 AM off), DST-aware. Max trades/day is configurable.
 
-**Sessions:** London + NY (3 AM – 4 PM ET)
-**Max Trades/Day:** 3–5 (configurable)
+## Running on Replit
 
----
+1. **Import this repo** (Create Repl → Import from GitHub).
+2. **Secrets** (Tools → Secrets): add `TL_USERNAME`, `TL_PASSWORD`, `TL_SERVER`.
+   Credentials are only ever read from these — the app never stores them.
+3. **Run.** The dashboard opens in the webview.
+4. **Key Levels tab** → enter your 4H/1H support & resistance per instrument.
+5. **Settings tab** → check *Pip Value / Lot ($)* for each instrument against your broker's
+   contract specs. This number is what turns your $ stop into a price distance — get it wrong
+   and your risk is wrong.
+6. Press **Start**. Test on **demo** first.
 
-## Setup on Replit
+## What the dashboard shows
 
-### 1. Create a New Repl
-- Go to replit.com → Create Repl → Choose "Python"
-- Upload all files from this project
+- **Overview** — balance / equity / margin, account ID & server (confirms you're on the right
+  account), trades today, session state, a per-instrument pipeline (4H → 30m → 5m → 1m), and the
+  live bot log.
+- **MTF Scanner** — for every instrument and timeframe: the indicator values, exact distances to
+  each level, and *why* a stage is or isn't confirmed.
+- **Trades** — open positions with TP1 status and live P&L; closed-trade history.
+- **Key Levels** — add/remove levels (saved atomically with a `.bak` fallback).
+- **Settings** — per-instrument lot/thresholds, strategy tunables, scan interval.
 
-### 2. Install Dependencies
-In the Replit Shell, run:
-```bash
-pip install -r requirements.txt
-```
-
-### 3. Set Environment Variables
-Go to **Tools → Secrets** in Replit and add:
-- `TL_USERNAME` — your TradeLocker email
-- `TL_PASSWORD` — your TradeLocker password
-- `TL_SERVER` — your TradeLocker server name
-
-### 4. Run the Bot
-Click the Run button or run:
-```bash
-python server.py
-```
-
-The dashboard will be available at your Replit URL.
-
-### 5. Configure Key Levels
-- Go to the **Key Levels** tab in the dashboard
-- Add your support and resistance levels for each instrument
-- These are the 4H/1H levels you've drawn dating back to August 2024
-
-### 6. Start the Bot
-- Go to the **Settings** tab and verify your connection settings
-- Click **Start** in the header
-- The bot will begin scanning every 60 seconds during London + NY sessions
-
----
-
-## File Structure
+## Files
 
 ```
-├── server.py           # Flask web server + API routes
-├── bot_engine.py       # Trading bot engine + strategy logic
-├── static/
-│   └── index.html      # Dashboard UI
-├── requirements.txt    # Python dependencies
-├── .replit             # Replit config
-├── .env.example        # Environment variable template
-└── README.md           # This file
+server.py          Flask API + dashboard host, watchdog that restarts a crashed bot thread
+bot_engine.py      Strategy, signal engine, TradeLocker trade manager, position management
+static/index.html  Dashboard
+bot_config.json    Non-secret settings (tracked)
+key_levels.json    Your levels   (local, git-ignored)
+state.json         Open trades / daily counter (local, git-ignored — survives restarts)
+bot.log            Rolling log   (local, git-ignored)
 ```
 
----
+## Notes
 
-## Important Notes
-
-- **Start with DEMO** — Always test on a demo account first
-- **Key Levels** — The bot cannot auto-detect key levels. You must input them manually
-- **Pip Values** — The pip_value_per_lot in bot_engine.py may need adjusting based on your broker's contract specifications
-- **Rate Limits** — TradeLocker has API rate limits. The bot scans every 60 seconds to stay within limits
-- **Replit Always-On** — For 24/5 operation, you may need Replit's paid plan for "Always On" or use a deployment
-
----
-
-## Customization
-
-### Adjust Lot Sizes
-Settings tab → Change lot size per instrument (default: 0.01)
-
-### Adjust BB Extension Thresholds
-Settings tab → Change "BB Extension (pips)" per instrument:
-- NAS100: 150 (default)
-- US30: 100
-- SPX500: 30
-
-### Adjust Key Level Proximity
-Settings tab → Change "Key Level Proximity (pips)" per instrument:
-- NAS100: 50 (default)
-- US30: 35
-- SPX500: 10
+- Built against the verified `tradelocker` Python client v0.56 API surface
+  (`get_price_history` → DataFrame `t,o,h,l,c,v`; `get_all_positions`; `get_all_orders(history=True)`
+  for fill verification; `create_order(..., stop_loss_type="absolute")`; `close_position(position_id=, close_quantity=)`).
+- Orders are verified as filled (via `ordersHistory`) before being tracked. Rejected/unconfirmed
+  orders are not counted.
+- One open position per instrument at a time. On startup the bot reconciles its saved state
+  against the broker's open positions.
+- Replit's free tier may sleep the Repl; use Always-On / a deployment for 24×5 operation.
