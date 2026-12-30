@@ -204,7 +204,7 @@ async function loadCreds(){try{const c=await J(await fetch(A+'/api/credentials')
     setAuthMode(c.has_tokens?'tokens':'password')}catch(e){$('credStatus').innerHTML=`<span style="color:var(--r)">✗ ${e.message}</span>`}}
 async function startBot(){try{const r=await fetch(A+'/api/bot/start',{method:'POST'});const j=await r.json();if(j.error){al(j.error,'er');return}al('Bot started','ok');f()}catch(e){al('Failed: '+e.message,'er')}}
 async function stopBot(){try{await fetch(A+'/api/bot/stop',{method:'POST'});al('Bot stopped','wa');f()}catch(e){al('Failed: '+e.message,'er')}}
-async function saveCfg(){const c={environment:envValue(),max_trades_per_day:+$('cMax').value,scan_interval_seconds:+$('cInt').value,max_daily_loss_dollars:+$('cLoss').value,max_stop_pct_of_price:+$('cCap').value,strategy:{ema_period:+$('sEma').value,bb_period:+$('sBbP').value,bb_std_dev:+$('sBbS').value,confirmation_proximity_pips:+$('sProx').value,consolidation_window:+$('sWin').value,tp1_partial_fraction:+$('sFrac').value},instruments:{}};I.forEach(i=>{const l=$(`cl-${i}`),b=$(`cb-${i}`),k=$(`ck-${i}`),p=$(`cp-${i}`);if(l)c.instruments[i]={lot_size:+l.value,bb_extension_pips:+(b?.value||150),key_level_proximity_pips:+(k?.value||50),pip_value_per_lot:+(p?.value||0.1),pip_value_auto:!!$(`ca-${i}`)?.checked,trades_weekends:!!$(`cw-${i}`)?.checked}});try{await fetch(A+'/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});al('Config saved','ok')}catch(e){al('Save failed','er')}}
+async function saveCfg(){const c={environment:envValue(),max_trades_per_day:+$('cMax').value,scan_interval_seconds:+$('cInt').value,max_daily_loss_dollars:+$('cLoss').value,max_stop_pct_of_price:+$('cCap').value,strategy:{ema_period:+$('sEma').value,bb_period:+$('sBbP').value,bb_std_dev:+$('sBbS').value,confirmation_proximity_pips:+$('sProx').value,consolidation_window:+$('sWin').value,tp1_partial_fraction:+$('sFrac').value},instruments:{}};I.forEach(i=>{const l=$(`cl-${i}`),b=$(`cb-${i}`),k=$(`ck-${i}`),p=$(`cp-${i}`);if(l)c.instruments[i]={lot_size:+l.value,bb_extension_pips:+(b?.value||150),key_level_proximity_pips:+(k?.value||50),pip_value_per_lot:+(p?.value||0.1),stop_loss_dollars:+($(`csl-${i}`)?.value||20),pip_value_auto:!!$(`ca-${i}`)?.checked,trades_weekends:!!$(`cw-${i}`)?.checked}});try{await fetch(A+'/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});al('Config saved','ok');UCI_BUILT_FOR='';await f()}catch(e){al('Save failed','er')}}
 async function addKL(i,t,p){try{await fetch(A+`/api/key-levels/${i}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:t,price:p})});f();al(`Added ${t} ${p} for ${i}`,'ok')}catch(e){}}
 async function rmKL(i,t,x){try{await fetch(A+`/api/key-levels/${i}/${t}/${x}`,{method:'DELETE'});f()}catch(e){}}
 function $(id){return document.getElementById(id)}
@@ -316,7 +316,8 @@ function uht(t){const b=$('htb');if(!t.length){b.innerHTML='<tr><td colspan="6" 
   b.innerHTML=t.slice().reverse().map(x=>`<tr><td class="mono" style="font-size:11px">${x.entry_time?new Date(x.entry_time).toLocaleString():'—'}</td><td class="mono">${x.instrument}</td><td style="color:var(${x.side==='buy'?'--g':'--r'});font-weight:600;text-transform:uppercase;font-size:11px">${x.side}</td><td class="mono">${(+x.entry_price).toFixed(2)}</td><td class="mono">${x.lot_size}</td><td class="mono ${(x.pnl||0)>=0?'pnl-p':'pnl-n'}">${(x.pnl||0)>=0?'+':''}$${(+(x.pnl||0)).toFixed(2)}</td></tr>`).join('')}
 
 // Key levels
-function ukl(lv){const c=$('klc');let h='';
+let KL_LAST='';
+function ukl(lv){const c=$('klc');const sig=JSON.stringify(lv);if(sig===KL_LAST)return;KL_LAST=sig;let h='';
   I.forEach(i=>{const l=lv[i]||{support:[],resistance:[]};
     h+=`<div class="card" style="margin-bottom:24px"><div style="font-weight:600;font-size:15px;margin-bottom:12px">${i}</div>
       <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;color:var(--g);margin-bottom:4px">Support (${l.support.length})</div>
@@ -327,16 +328,24 @@ function ukl(lv){const c=$('klc');let h='';
     </div>`});c.innerHTML=h}
 function hAL(i){const t=$(`lt-${i}`).value,p=+$(`lp-${i}`).value;if(!isNaN(p)&&p>0){addKL(i,t,p);$(`lp-${i}`).value=''}}
 
-function uci(cfg){if(!cfg?.instruments)return;const c=$('iset');let h='';
-  Object.entries(cfg.instruments).forEach(([n,i])=>{h+=`<div style="margin-bottom:16px;padding-bottom:16px;border-bottom:1px solid var(--bdr)"><div style="font-weight:600;margin-bottom:12px">${n}</div><div class="cg">
-    <div class="cf"><label>Lot Size</label><input type="number" id="cl-${n}" value="${i.lot_size||0.01}" step="0.01" min="0.01"></div>
+let UCI_BUILT_FOR='';
+function uci(cfg){if(!cfg?.instruments)return;const c=$('iset');const names=Object.keys(cfg.instruments).join(',');
+  // Build the inputs ONCE (or when the instrument set changes). Re-rendering every refresh wiped what the user was typing.
+  if(UCI_BUILT_FOR!==names){UCI_BUILT_FOR=names;let h='';
+    Object.entries(cfg.instruments).forEach(([n,i])=>{h+=`<div style="margin-bottom:16px;padding-bottom:16px;border-bottom:1px solid var(--bdr)"><div style="font-weight:600;margin-bottom:12px">${n}</div><div class="cg">
+    <div class="cf"><label>Lot Size</label><input type="number" id="cl-${n}" value="${i.lot_size||0.01}" step="0.01" min="0.001" oninput="specRefresh()"></div>
     <div class="cf"><label>BB Extension (pips)</label><input type="number" id="cb-${n}" value="${i.bb_extension_pips||150}" step="1"></div>
     <div class="cf"><label>Key Level Proximity (pips)</label><input type="number" id="ck-${n}" value="${i.key_level_proximity_pips||50}" step="1"></div>
-    <div class="cf"><label>Pip Value / Lot ($)</label><input type="number" id="cp-${n}" value="${i.pip_value_per_lot||0.1}" step="0.0001" min="0.0001"></div>
+    <div class="cf"><label>Pip Value / Lot ($)</label><input type="number" id="cp-${n}" value="${i.pip_value_per_lot||0.1}" step="0.0001" min="0.0001" oninput="specRefresh()"></div>
+    <div class="cf"><label>Stop Loss ($ per trade)</label><input type="number" id="csl-${n}" value="${i.stop_loss_dollars||20}" step="1" min="1" oninput="specRefresh()"></div>
     <div class="cf"><label>&nbsp;</label><label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:12px;color:var(--t2);cursor:pointer"><input type="checkbox" id="ca-${n}" ${i.pip_value_auto!==false?'checked':''} style="width:auto"> Auto-calibrate pip value from broker</label></div>
     <div class="cf"><label>&nbsp;</label><label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:12px;color:var(--t2);cursor:pointer"><input type="checkbox" id="cw-${n}" ${i.trades_weekends?'checked':''} style="width:auto"> Trades on weekends (crypto)</label></div>
   </div>
-  <div class="note" id="spec-${n}" style="margin-top:8px">${specLine(n,i)}</div></div>`});c.innerHTML=h}
+  <div class="note" id="spec-${n}" style="margin-top:8px"></div></div>`});c.innerHTML=h}
+  specRefresh()}
+function specRefresh(){const cfg=D?.config?.instruments||{};Object.keys(cfg).forEach(n=>{const el=$(`spec-${n}`);if(!el)return;
+  const live={lot_size:+($(`cl-${n}`)?.value||cfg[n].lot_size),pip_value_per_lot:+($(`cp-${n}`)?.value||cfg[n].pip_value_per_lot),stop_loss_dollars:+($(`csl-${n}`)?.value||cfg[n].stop_loss_dollars||20)};
+  el.innerHTML=specLine(n,live)})}
 function specLine(n,i){const sp=(D?.trade_status?.instrument_specs||{})[n];const pts=i.pip_value_per_lot>0?(i.stop_loss_dollars||20)/((i.lot_size||0.01)*i.pip_value_per_lot):null;const px=D?.scan_results?.[n]?.price||0;const pct=px&&pts?pts/px*100:null;const cap=+($('cCap')?.value||1.5);const bad=pct!=null&&cap>0&&pct>cap;let t=pts?`$${i.stop_loss_dollars||20} stop at ${i.lot_size} lots ≈ <b style="${bad?'color:var(--r)':''}">${pts.toLocaleString('en-US',{maximumFractionDigits:1})} points${pct!=null?` (${pct.toFixed(2)}% of price)`:''}</b>${bad?` <span style="color:var(--r)">— wider than the ${cap}% cap: entries on ${n} will be SKIPPED. Raise lot size or lower the $ stop.</span>`:''}`:'';if(sp&&Object.keys(sp).length)t+=` · broker: ${Object.entries(sp).map(([k,v])=>`${k}=${v}`).join(', ')}`;return t}
 
 // ─── BACKTEST ────────────────────────────────────────────────────────────────
