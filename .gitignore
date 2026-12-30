@@ -23,3 +23,6 @@ bot_config.json.bak
 credentials.json
 credentials.json.tmp
 .dashboard_secret
+
+# backtest candle cache
+bt_cache/

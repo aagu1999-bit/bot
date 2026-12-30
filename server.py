@@ -584,6 +584,59 @@ def delete_credentials():
     return jsonify({"status": "cleared", "fallback": CREDS_SOURCE})
 
 
+# ─── ROUTES: BACKTEST ────────────────────────────────────────────────────────
+
+_backtester = None
+
+def _get_backtester():
+    """Reuse the running bot's broker session if there is one; else open a fresh one."""
+    global _backtester
+    from backtest import Backtester
+    from bot_engine import TradeManager
+    if bot and bot.running and bot.trades.connected:
+        tm = bot.trades
+    else:
+        tm = TradeManager(bot_config)
+        if not tm.connect():
+            raise RuntimeError("Could not connect to TradeLocker — check credentials in Settings")
+    if _backtester is None or _backtester.tm is not tm:
+        _backtester = Backtester(bot_config, tm)
+    return _backtester
+
+
+@app.route("/api/backtest/start", methods=["POST"])
+@protected
+def backtest_start():
+    from backtest import BacktestParams
+    d = request.json or {}
+    if not credentials_complete():
+        return jsonify({"error": "Connect to TradeLocker first (Settings → TradeLocker Connection)"}), 400
+    try:
+        bt = _get_backtester()
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+    inst = [i for i in (d.get("instruments") or list(bot_config.instruments)) if i in bot_config.instruments]
+    p = BacktestParams(
+        instruments=inst,
+        days=max(7, min(180, int(d.get("days") or 90))),
+        starting_equity=float(d.get("starting_equity") or 1000),
+        spread_points={k: float(v) for k, v in (d.get("spread_points") or {}).items()},
+        commission_per_lot=float(d.get("commission_per_lot") or 0),
+        use_auto_levels_if_missing=bool(d.get("use_auto_levels_if_missing", True)),
+    )
+    if not bt.start(p):
+        return jsonify({"error": "A backtest is already running"}), 409
+    return jsonify({"status": "started"})
+
+
+@app.route("/api/backtest/status")
+@protected
+def backtest_status():
+    if _backtester is None:
+        return jsonify({"state": "idle", "progress": "", "result": None, "error": None})
+    return jsonify(_backtester.status)
+
+
 # ─── ROUTES: LOGS ────────────────────────────────────────────────────────────
 
 @app.route("/api/logs")

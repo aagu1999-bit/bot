@@ -55,6 +55,7 @@ input,select{font-family:'JetBrains Mono',monospace;font-size:13px;padding:8px 1
   <div class="tab" onclick="sw('sc')">MTF Scanner</div>
   <div class="tab" onclick="sw('tr')">Trades</div>
   <div class="tab" onclick="sw('lv')">Key Levels</div>
+  <div class="tab" onclick="sw('bt')">Backtest</div>
   <div class="tab" onclick="sw('cf')">Settings</div>
 </div>
 <div class="main">
@@ -95,6 +96,24 @@ input,select{font-family:'JetBrains Mono',monospace;font-size:13px;padding:8px 1
   <div class="sec">Key Support & Resistance Levels</div>
   <p style="color:var(--t2);font-size:13px;margin-bottom:24px">Add your 4H and 1H key levels (back to August 2024). The bot uses these for 4H directional bias. Levels are saved with a backup file for crash safety.</p>
   <div id="klc"></div>
+</div>
+
+<!-- BACKTEST -->
+<div class="tc" id="tc-bt">
+  <div class="sec">Backtest — replay your rules on real broker candles</div>
+  <div class="card" style="margin-bottom:24px">
+    <p style="font-size:13px;color:var(--t2);margin-bottom:14px">Runs the <b>same signal code the live bot uses</b> over historical TradeLocker candles: 4H bias → 30m confirm → 5m breakout → 1m close, 50% off at the 30m middle band, rest to TP2 or the $ stop, daily cap and loss limit included. Fills at the next 1m open plus half the spread; if a bar touches both stop and target, the stop is assumed first. Pulling 90 days of 1-minute candles takes a few minutes the first time (then it's cached).</p>
+    <div class="cg">
+      <div class="cf"><label>Instruments</label><div id="btInst" style="display:flex;gap:12px;flex-wrap:wrap;padding:6px 0"></div></div>
+      <div class="cf"><label>Days of history</label><input type="number" id="btDays" value="90" min="7" max="180"></div>
+      <div class="cf"><label>Starting equity ($)</label><input type="number" id="btEq" value="1000" min="100" step="100"></div>
+      <div class="cf"><label>Spread (points, per instrument)</label><div id="btSpread" style="display:flex;gap:8px;flex-wrap:wrap"></div></div>
+      <div class="cf"><label>Commission ($ per lot, per side)</label><input type="number" id="btComm" value="0" min="0" step="0.5"></div>
+      <div class="cf"><label>&nbsp;</label><label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:12px;color:var(--t2);cursor:pointer"><input type="checkbox" id="btAuto" checked style="width:auto"> Use 4H swing highs/lows as key levels where I haven't saved any</label></div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:14px"><button class="btn btn-go" id="btRun" onclick="runBacktest()">▶ Run backtest</button><span id="btProg" class="ls"></span></div>
+  </div>
+  <div id="btResult"></div>
 </div>
 
 <!-- CONFIG -->
@@ -148,7 +167,7 @@ input,select{font-family:'JetBrains Mono',monospace;font-size:13px;padding:8px 1
 <script>
 let I=["NAS100","US30","SPX500","BTCUSD"];const A='';let D=null;
 
-function sw(t){document.querySelectorAll('.tab').forEach((e,i)=>{e.classList.toggle('on',['ov','sc','tr','lv','cf'][i]===t)});document.querySelectorAll('.tc').forEach(e=>e.classList.remove('on'));document.getElementById('tc-'+t).classList.add('on')}
+function sw(t){document.querySelectorAll('.tab').forEach((e,i)=>{e.classList.toggle('on',['ov','sc','tr','lv','bt','cf'][i]===t)});document.querySelectorAll('.tc').forEach(e=>e.classList.remove('on'));document.getElementById('tc-'+t).classList.add('on')}
 
 let LOGIN_REQUIRED=false;
 async function J(r){const t=await r.text();try{return JSON.parse(t)}catch(e){if(r.status===404)throw new Error('The server is running old code (route not found). In Replit click Stop, then Run, and reload this page.');throw new Error(`Server returned ${r.status}: ${t.slice(0,80)}`)}}
@@ -176,8 +195,8 @@ async function testCreds(){const b=$('btnTest');b.disabled=true;b.textContent='T
 async function saveCreds(){const b=$('btnSaveCreds');b.disabled=true;b.textContent='Saving…';try{const r=await fetch(A+'/api/credentials',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(credBody())});const j=await J(r);if(r.ok){fillAccts(j);credMsg(`✓ Saved and verified (${j.auth_mode||'password'})`+acctTable(j),true);$('cPwd').value='';$('cAT').value='';$('cRT').value='';al('Broker credentials saved','ok');loadCreds()}else credMsg('✗ '+(j.error||'Save failed'),false)}catch(e){credMsg('✗ '+e.message,false)}b.disabled=false;b.textContent='Save credentials'}
 async function clearCreds(){if(!confirm('Remove the saved TradeLocker credentials from this server?'))return;const r=await fetch(A+'/api/credentials',{method:'DELETE'});const j=await J(r);if(r.ok){credMsg(`Cleared.${j.fallback==='env'?' Falling back to Replit Secrets.':''}`,true);loadCreds()}else credMsg('✗ '+(j.error||'Could not clear'),false)}
 async function loadCreds(){try{const c=await J(await fetch(A+'/api/credentials'));setEnvUI(c.environment||'https://demo.tradelocker.com');$('cUsr').value=c.username||'';$('cSrv').value=c.server||'';$('cPwd').placeholder=c.has_password?'•••••••• (saved — leave blank to keep)':'••••••••';const cs=$('credStatus');if(c.account_id){const sel=$('cAcct');if(![...sel.options].some(o=>+o.value===c.account_id))sel.insertAdjacentHTML('beforeend',`<option value="${c.account_id}">#${c.account_id} (saved)</option>`);sel.value=c.account_id}
-    if(c.complete){cs.innerHTML=`<span style="color:var(--g)">✓ Credentials set</span> · ${c.has_tokens?'token sign-in':'password sign-in'} · source: ${c.source==='file'?'saved from dashboard':'Replit Secrets'}${c.account_id?` · account #${c.account_id}`:''}`;}
-    setAuthMode(c.has_tokens?'tokens':'password')else{cs.innerHTML='<span style="color:var(--r)">✗ No credentials yet</span> — fill in the form, Test, then Save'}}catch(e){$('credStatus').innerHTML=`<span style="color:var(--r)">✗ ${e.message}</span>`}}
+    if(c.complete){cs.innerHTML=`<span style="color:var(--g)">✓ Credentials set</span> · ${c.has_tokens?'token sign-in':'password sign-in'} · source: ${c.source==='file'?'saved from dashboard':'Replit Secrets'}${c.account_id?` · account #${c.account_id}`:''}`;if(c.has_tokens)$('tokenBox').open=true}else{cs.innerHTML='<span style="color:var(--r)">✗ No credentials yet</span> — fill in the form, Test, then Save'}
+    setAuthMode(c.has_tokens?'tokens':'password')}catch(e){$('credStatus').innerHTML=`<span style="color:var(--r)">✗ ${e.message}</span>`}}
 async function startBot(){try{const r=await fetch(A+'/api/bot/start',{method:'POST'});const j=await r.json();if(j.error){al(j.error,'er');return}al('Bot started','ok');f()}catch(e){al('Failed: '+e.message,'er')}}
 async function stopBot(){try{await fetch(A+'/api/bot/stop',{method:'POST'});al('Bot stopped','wa');f()}catch(e){al('Failed: '+e.message,'er')}}
 async function saveCfg(){const c={environment:envValue(),max_trades_per_day:+$('cMax').value,scan_interval_seconds:+$('cInt').value,max_daily_loss_dollars:+$('cLoss').value,max_stop_pct_of_price:+$('cCap').value,strategy:{ema_period:+$('sEma').value,bb_period:+$('sBbP').value,bb_std_dev:+$('sBbS').value,confirmation_proximity_pips:+$('sProx').value,consolidation_window:+$('sWin').value,tp1_partial_fraction:+$('sFrac').value},instruments:{}};I.forEach(i=>{const l=$(`cl-${i}`),b=$(`cb-${i}`),k=$(`ck-${i}`),p=$(`cp-${i}`);if(l)c.instruments[i]={lot_size:+l.value,bb_extension_pips:+(b?.value||150),key_level_proximity_pips:+(k?.value||50),pip_value_per_lot:+(p?.value||0.1),pip_value_auto:!!$(`ca-${i}`)?.checked,trades_weekends:!!$(`cw-${i}`)?.checked}});try{await fetch(A+'/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});al('Config saved','ok')}catch(e){al('Save failed','er')}}
@@ -212,7 +231,7 @@ function u(){
   if(ts.connected){ce.textContent='● CONNECTED';ce.style.color='var(--g)';let info='';if(ai.account_id)info+=`<div>Account: <span style="color:var(--t1)">#${ai.account_id}</span></div>`;if(ai.account_name)info+=`<div>Name: <span style="color:var(--t1)">${ai.account_name}</span></div>`;if(ai.server)info+=`<div>Server: <span style="color:var(--t1)">${ai.server}</span></div>`;if(ai.environment)info+=`<div>Env: <span style="color:var(--t1)">${ai.environment.includes('demo')?'DEMO':'LIVE'}</span></div>`;aid.innerHTML=info}
   else{ce.textContent='○ DISCONNECTED';ce.style.color='var(--t3)';aid.innerHTML='Not connected'}
   // Scanners
-  rqs(d.scan_results||{});rds(d.scan_results||{});
+  btInitForm();rqs(d.scan_results||{});rds(d.scan_results||{});
   // Trades
   uat(ts.active_trades||[]);uht(ts.trade_history||[]);ukl(d.key_levels||{});uci(d.config||{});
   // Scan time
@@ -314,6 +333,39 @@ function uci(cfg){if(!cfg?.instruments)return;const c=$('iset');let h='';
   </div>
   <div class="note" id="spec-${n}" style="margin-top:8px">${specLine(n,i)}</div></div>`});c.innerHTML=h}
 function specLine(n,i){const sp=(D?.trade_status?.instrument_specs||{})[n];const pts=i.pip_value_per_lot>0?(i.stop_loss_dollars||20)/((i.lot_size||0.01)*i.pip_value_per_lot):null;const px=D?.scan_results?.[n]?.price||0;const pct=px&&pts?pts/px*100:null;const cap=+($('cCap')?.value||1.5);const bad=pct!=null&&cap>0&&pct>cap;let t=pts?`$${i.stop_loss_dollars||20} stop at ${i.lot_size} lots ≈ <b style="${bad?'color:var(--r)':''}">${pts.toLocaleString('en-US',{maximumFractionDigits:1})} points${pct!=null?` (${pct.toFixed(2)}% of price)`:''}</b>${bad?` <span style="color:var(--r)">— wider than the ${cap}% cap: entries on ${n} will be SKIPPED. Raise lot size or lower the $ stop.</span>`:''}`:'';if(sp&&Object.keys(sp).length)t+=` · broker: ${Object.entries(sp).map(([k,v])=>`${k}=${v}`).join(', ')}`;return t}
+
+// ─── BACKTEST ────────────────────────────────────────────────────────────────
+let BT_POLL=null;
+function btInitForm(){const cfg=D?.config?.instruments||{};const names=Object.keys(cfg);if(!names.length)return;
+  if(!$('btInst').children.length){$('btInst').innerHTML=names.map(n=>`<label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;text-transform:none;letter-spacing:0"><input type="checkbox" value="${n}" ${n==='BTCUSD'?'':'checked'} style="width:auto">${n}</label>`).join('');
+    const def={NAS100:1.5,US30:2.5,SPX500:0.5,BTCUSD:20};$('btSpread').innerHTML=names.map(n=>`<label style="display:flex;align-items:center;gap:6px;font-size:12px;text-transform:none;letter-spacing:0;color:var(--t2)">${n}<input type="number" id="bts-${n}" value="${def[n]??1}" step="0.1" min="0" style="width:70px"></label>`).join('')}}
+async function runBacktest(){btInitForm();const inst=[...$('btInst').querySelectorAll('input:checked')].map(i=>i.value);if(!inst.length){alert('Pick at least one instrument');return}
+  const spread={};inst.forEach(n=>spread[n]=+($(`bts-${n}`)?.value||0));
+  const body={instruments:inst,days:+$('btDays').value,starting_equity:+$('btEq').value,spread_points:spread,commission_per_lot:+$('btComm').value,use_auto_levels_if_missing:$('btAuto').checked};
+  const r=await fetch(A+'/api/backtest/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const j=await J(r);
+  if(!r.ok){$('btProg').innerHTML=`<span style="color:var(--r)">${j.error}</span>`;return}
+  $('btRun').disabled=true;$('btProg').textContent='starting…';clearInterval(BT_POLL);BT_POLL=setInterval(pollBacktest,2000);pollBacktest()}
+async function pollBacktest(){try{const s=await J(await fetch(A+'/api/backtest/status'));
+  if(s.state==='running'){$('btProg').textContent=s.progress||'running…';return}
+  clearInterval(BT_POLL);$('btRun').disabled=false;
+  if(s.state==='error'){$('btProg').innerHTML=`<span style="color:var(--r)">✗ ${s.error}</span>`;return}
+  if(s.state==='done'&&s.result){$('btProg').textContent='done';renderBacktest(s.result)}}catch(e){clearInterval(BT_POLL);$('btRun').disabled=false;$('btProg').innerHTML=`<span style="color:var(--r)">${e.message}</span>`}}
+function fmtMoney(n){return (n>=0?'+':'')+'$'+Math.abs(n).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,',')}
+function equitySVG(curve,start){if(!curve.length)return'<div class="note">No trades — nothing to plot</div>';const W=1100,H=260,P=36;const ys=[start,...curve.map(c=>c.equity)];const mn=Math.min(...ys),mx=Math.max(...ys);const sp=(mx-mn)||1;const x=i=>P+(W-2*P)*i/(ys.length-1||1);const y=v=>H-P-(H-2*P)*(v-mn)/sp;
+  const pts=ys.map((v,i)=>`${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');const last=ys[ys.length-1];const col=last>=start?'var(--g)':'var(--r)';
+  const ticks=[mn,(mn+mx)/2,mx].map(v=>`<text x="${P-6}" y="${y(v)+4}" font-size="10" fill="var(--t3)" text-anchor="end" font-family="JetBrains Mono">$${v.toFixed(0)}</text><line x1="${P}" x2="${W-P}" y1="${y(v)}" y2="${y(v)}" stroke="var(--bdr)" stroke-dasharray="3 4"/>`).join('');
+  const base=`<line x1="${P}" x2="${W-P}" y1="${y(start)}" y2="${y(start)}" stroke="var(--t3)" stroke-dasharray="2 3"/>`;
+  const d0=curve[0]?.t?.slice(0,10)||'',d1=curve[curve.length-1]?.t?.slice(0,10)||'';
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${ticks}${base}<polyline points="${pts}" fill="none" stroke="${col}" stroke-width="2"/><text x="${P}" y="${H-10}" font-size="10" fill="var(--t3)" font-family="JetBrains Mono">${d0}</text><text x="${W-P}" y="${H-10}" font-size="10" fill="var(--t3)" text-anchor="end" font-family="JetBrains Mono">${d1}</text></svg>`}
+function statCard(t,v,sub,color){return `<div class="card"><div class="c-hdr"><span class="c-t">${t}</span></div><div class="c-v" style="font-size:24px;${color?`color:${color}`:''}">${v}</div>${sub?`<div class="c-l">${sub}</div>`:''}</div>`}
+function renderBacktest(r){const s=r.summary,p=r.params;const col=s.net_pnl>=0?'var(--g)':'var(--r)';
+  let h=`<div class="g3">${statCard('Net P&L',fmtMoney(s.net_pnl),`${s.return_pct>=0?'+':''}${s.return_pct}% on $${p.starting_equity.toLocaleString()} over ${p.days} days`,col)}${statCard('Ending equity','$'+s.ending_equity.toLocaleString('en-US',{minimumFractionDigits:2}),`${s.trades} trades`,col)}${statCard('Max drawdown','-$'+s.max_drawdown.toFixed(2),'peak-to-trough',s.max_drawdown>p.starting_equity*0.15?'var(--r)':undefined)}</div>
+  <div class="g3">${statCard('Win rate',s.win_rate==null?'—':s.win_rate+'%',`${s.tp2s||0} reached TP2 · ${s.stops||0} stopped`)}${statCard('Profit factor',s.profit_factor==null?'—':s.profit_factor,'gross wins ÷ gross losses',s.profit_factor!=null?(s.profit_factor>=1.3?'var(--g)':s.profit_factor<1?'var(--r)':undefined):undefined)}${statCard('TP1 hit rate',s.tp1_hit_rate==null?'—':s.tp1_hit_rate+'%',`avg win ${s.avg_win==null?'—':fmtMoney(s.avg_win)} · avg loss ${s.avg_loss==null?'—':fmtMoney(s.avg_loss)}`)}</div>
+  <div class="card" style="margin-bottom:24px"><div class="c-hdr"><span class="c-t">Equity curve</span><span class="ls">dotted line = starting equity</span></div>${equitySVG(r.equity_curve,p.starting_equity)}</div>`;
+  if(r.notes?.length)h+=`<div class="banner info" style="display:block">${r.notes.map(n=>`<div>⚠ ${n}</div>`).join('')}</div>`;
+  const pi=r.per_instrument||{};if(Object.keys(pi).length){h+=`<div class="card" style="margin-bottom:24px"><div class="c-hdr"><span class="c-t">By instrument</span></div><div style="overflow-x:auto"><table><thead><tr><th>Instrument</th><th>Trades</th><th>Net P&L</th><th>Win rate</th><th>Profit factor</th><th>Max DD</th><th>TP2 / stops</th></tr></thead><tbody>${Object.entries(pi).map(([k,v])=>`<tr><td class="mono">${k}</td><td class="mono">${v.trades}</td><td class="mono ${v.net_pnl>=0?'pnl-p':'pnl-n'}">${fmtMoney(v.net_pnl)}</td><td class="mono">${v.win_rate==null?'—':v.win_rate+'%'}</td><td class="mono">${v.profit_factor??'—'}</td><td class="mono">-$${v.max_drawdown}</td><td class="mono">${v.tp2s||0} / ${v.stops||0}</td></tr>`).join('')}</tbody></table></div></div>`}
+  h+=`<div class="card"><div class="c-hdr"><span class="c-t">Trades (${r.trades.length})</span></div><div style="overflow-x:auto;max-height:420px;overflow-y:auto"><table><thead><tr><th>Entry</th><th>Instrument</th><th>Side</th><th>Entry</th><th>SL</th><th>TP1</th><th>TP2</th><th>Exit</th><th>Reason</th><th>TP1</th><th>P&L</th></tr></thead><tbody>${r.trades.slice().reverse().map(t=>`<tr><td class="mono" style="font-size:11px">${t.entry_time.replace('T',' ').slice(0,16)}</td><td class="mono">${t.instrument}</td><td style="color:var(${t.side==='buy'?'--g':'--r'});font-weight:600;text-transform:uppercase;font-size:11px">${t.side}</td><td class="mono">${t.entry_price}</td><td class="mono">${t.stop_loss}</td><td class="mono">${t.tp1||'—'}</td><td class="mono">${t.tp2}</td><td class="mono">${t.exit_price}</td><td style="font-size:11px">${t.exit_reason}</td><td>${t.tp1_hit?'✓':'·'}</td><td class="mono ${t.pnl>=0?'pnl-p':'pnl-n'}">${fmtMoney(t.pnl)}</td></tr>`).join('')}</tbody></table></div></div>`;
+  $('btResult').innerHTML=h}
 
 function al(msg,type=''){const c=$('logc'),e=document.createElement('div');e.className=`le ${type}`;e.textContent=`${new Date().toLocaleTimeString()} ${msg}`;c.appendChild(e);c.scrollTop=c.scrollHeight}
 
