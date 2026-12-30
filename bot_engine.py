@@ -53,9 +53,13 @@ class InstrumentConfig:
     bb_extension_pips: float = 150.0
     key_level_proximity_pips: float = 50.0
     stop_loss_dollars: float = 20.0
-    # This MUST be calibrated per broker. It's the dollar value of 1 pip
-    # (1 point of price movement) for 1.0 lot. Check your broker's contract specs.
+    # Dollar value of 1 point of price movement for 1.0 lot. The bot tries to
+    # derive this from the broker's instrument details on connect (tickCost/tickSize);
+    # set pip_value_auto=False to force the manual value below.
     pip_value_per_lot: float = 1.0
+    pip_value_auto: bool = True
+    # Indices are closed Fri 5pm → Sun 6pm ET; crypto trades through.
+    trades_weekends: bool = False
 
 
 @dataclass
@@ -70,6 +74,13 @@ class StrategyConfig:
     # Order fill verification
     fill_poll_seconds: float = 2.0
     fill_timeout_seconds: float = 30.0
+    # Only act on COMPLETED candles for the 30m / 5m / 1m "close" rules
+    use_completed_candles: bool = True
+    # How often each timeframe is re-fetched (seconds) — keeps us under rate limits
+    refresh_4h: int = 900
+    refresh_30m: int = 300
+    refresh_5m: int = 60
+    refresh_1m: int = 0
 
 
 @dataclass
@@ -79,6 +90,12 @@ class BotConfig:
     password: str = ""
     server: str = ""
     max_trades_per_day: int = 5
+    # Kill-switch: stop opening new trades once equity has fallen this far below
+    # the day's starting equity. 0 disables it.
+    max_daily_loss_dollars: float = 100.0
+    # Sanity cap: refuse an entry whose stop would sit further than this % of
+    # price away (a $20 stop at 0.01 lots on NAS100 is ~20,000 points — not a stop).
+    max_stop_pct_of_price: float = 1.5
     # Session: 4 AM – 3 AM ET (only 3-4 AM off)
     session_start_hour_et: int = 4
     session_end_hour_et: int = 3
@@ -105,6 +122,7 @@ class BotConfig:
             symbol="BTCUSD", lot_size=0.001,
             bb_extension_pips=500.0, key_level_proximity_pips=200.0,
             stop_loss_dollars=20.0, pip_value_per_lot=1.0,
+            trades_weekends=True,
         ),
     })
     key_levels: dict = field(default_factory=lambda: {
@@ -547,6 +565,11 @@ class TradeManager:
         self.trades_today_count: int = 0
         self.last_trade_date: Optional[str] = self._today_et()
         self.account_info: dict = {}
+        self.unresolved_instruments: dict[str, str] = {}   # symbol → reason
+        self.instrument_specs: dict[str, dict] = {}         # symbol → raw broker details
+        self.day_start_equity: Optional[float] = None
+        self.halted_reason: Optional[str] = None
+        self._candle_cache: dict[tuple, tuple[float, "TFData"]] = {}  # (sym,res) → (fetched_at, data)
         self._load_state()
 
     # ─── STATE PERSISTENCE (survives restarts) ───────────────────────────────
@@ -564,6 +587,7 @@ class TradeManager:
             data = json.loads(path.read_text())
             self.last_trade_date = data.get("last_trade_date", self._today_et())
             self.trades_today_count = int(data.get("trades_today_count", 0))
+            self.day_start_equity = data.get("day_start_equity")
             self.active_trades = [ActiveTrade(**t) for t in data.get("active_trades", [])]
             self.trade_history = data.get("trade_history", [])
             if self.active_trades:
@@ -581,6 +605,7 @@ class TradeManager:
             tmp.write_text(json.dumps({
                 "last_trade_date": self.last_trade_date,
                 "trades_today_count": self.trades_today_count,
+                "day_start_equity": self.day_start_equity,
                 "active_trades": [t.to_dict() for t in self.active_trades],
                 "trade_history": self.trade_history[-500:],
             }, indent=2))
@@ -591,14 +616,53 @@ class TradeManager:
                 tmp.unlink()
 
     def maybe_roll_day(self) -> None:
-        """Reset the daily trade counter when the ET date changes."""
+        """Reset the daily trade counter / loss baseline when the ET date changes."""
         today = self._today_et()
         if today != self.last_trade_date:
             logger.info(f"New trading day (ET {today}) — resetting daily counter "
                         f"(was {self.trades_today_count})")
             self.trades_today_count = 0
             self.last_trade_date = today
+            self.halted_reason = None
+            self.day_start_equity = None   # re-baselined on next check
             self._persist()
+
+    def check_daily_loss(self, account: dict) -> bool:
+        """
+        Kill-switch. Baselines equity at the first check of each ET day and halts
+        new entries once equity drops by max_daily_loss_dollars. Returns True if halted.
+        """
+        limit = self.config.max_daily_loss_dollars
+        equity = float(account.get("equity") or 0)
+        if limit <= 0 or equity <= 0:
+            return False
+        if self.day_start_equity is None:
+            self.day_start_equity = equity
+            self._persist()
+            logger.info(f"Day-start equity baseline: ${equity:,.2f} (max daily loss ${limit:,.0f})")
+        drawdown = self.day_start_equity - equity
+        if drawdown >= limit and not self.halted_reason:
+            self.halted_reason = (f"Daily loss limit hit: down ${drawdown:,.2f} "
+                                  f"(limit ${limit:,.0f}) — no new entries until tomorrow")
+            logger.critical(self.halted_reason)
+        return self.halted_reason is not None
+
+    # ─── MARKET HOURS ────────────────────────────────────────────────────────
+
+    @staticmethod
+    def market_open_for(icfg: InstrumentConfig) -> bool:
+        """Index CFDs: closed Fri 17:00 ET → Sun 18:00 ET. Crypto: always."""
+        if icfg.trades_weekends:
+            return True
+        now = datetime.now(ET)
+        wd, h = now.weekday(), now.hour  # Mon=0 … Sun=6
+        if wd == 5:                       # Saturday
+            return False
+        if wd == 4 and h >= 17:           # Friday after 5pm
+            return False
+        if wd == 6 and h < 18:            # Sunday before 6pm
+            return False
+        return True
 
     def connect(self) -> bool:
         """Connect to TradeLocker using verified TLAPI constructor."""
@@ -619,15 +683,22 @@ class TradeManager:
                 "username": self.config.username,
             }
 
-            # Resolve instrument IDs
+            # Resolve instrument IDs (and say why when one isn't available)
             all_instruments: pd.DataFrame = self.tl.get_all_instruments()
-            for name in self.config.instruments:
+            names_at_broker = set(all_instruments["name"].astype(str)) if not all_instruments.empty else set()
+            for name, icfg in self.config.instruments.items():
                 try:
                     iid = self.tl.get_instrument_id_from_symbol_name(name)
                     self.instrument_ids[name] = iid
+                    self.unresolved_instruments.pop(name, None)
                     logger.info(f"Resolved {name} → ID {iid}")
+                    self._calibrate_pip_value(name, iid, icfg)
                 except Exception as e:
-                    logger.warning(f"Could not resolve {name}: {e}")
+                    similar = [n for n in names_at_broker if name[:3].upper() in n.upper()][:5]
+                    hint = f" — similar symbols at this broker: {', '.join(similar)}" if similar else ""
+                    reason = f"not offered by this broker/account{hint}"
+                    self.unresolved_instruments[name] = reason
+                    logger.warning(f"Could not resolve {name}: {reason}")
 
             # Sync existing positions from broker
             self._sync_positions()
@@ -642,6 +713,46 @@ class TradeManager:
             logger.error(f"Connection failed: {e}")
             self.connected = False
             return False
+
+    def _calibrate_pip_value(self, name: str, iid: int, icfg: InstrumentConfig) -> None:
+        """
+        Pull the broker's instrument details and, when they expose tick size/cost,
+        derive the $ value of a 1-point move for 1.0 lot. Always logs the raw numbers
+        so the user can sanity-check them against the platform.
+        """
+        try:
+            d = self.tl.get_instrument_details(iid) or {}
+        except Exception as e:
+            logger.warning(f"{name}: could not fetch instrument details ({e}) — "
+                           f"using manual pip_value_per_lot={icfg.pip_value_per_lot}")
+            return
+
+        keys = ("lotSize", "minLotSize", "lotStep", "tickSize", "tickCost", "contractSize",
+                "quoteCurrency", "baseCurrency", "leverage")
+        spec = {k: d.get(k) for k in keys if d.get(k) is not None}
+        self.instrument_specs[name] = spec
+        logger.info(f"{name} broker spec: {spec}")
+
+        if not icfg.pip_value_auto:
+            return
+        try:
+            tick_size = float(d.get("tickSize") or 0)
+            tick_cost = float(d.get("tickCost") or 0)
+            if tick_size > 0 and tick_cost > 0:
+                derived = round(tick_cost / tick_size, 6)   # $ per 1.0 price point per 1 lot
+                if abs(derived - icfg.pip_value_per_lot) > 1e-9:
+                    logger.info(f"{name}: pip_value_per_lot auto-set {icfg.pip_value_per_lot} → {derived} "
+                                f"(tickCost {tick_cost} / tickSize {tick_size})")
+                    icfg.pip_value_per_lot = derived
+                # Surface what a $-stop means in points at the configured lot size
+                pts = icfg.stop_loss_dollars / (icfg.lot_size * derived)
+                logger.info(f"{name}: ${icfg.stop_loss_dollars:.0f} stop at {icfg.lot_size} lots ≈ {pts:,.1f} points")
+            else:
+                logger.warning(f"{name}: broker did not expose tickSize/tickCost — "
+                               f"keeping manual pip_value_per_lot={icfg.pip_value_per_lot}. "
+                               "Verify this in Settings before trading live.")
+        except Exception as e:
+            logger.warning(f"{name}: pip value calibration skipped ({e})")
 
     def _sync_positions(self):
         """
@@ -686,14 +797,36 @@ class TradeManager:
         except Exception as e:
             logger.warning(f"Failed to sync positions: {e}")
 
-    def get_candles(self, instrument: str, resolution: str, lookback: str) -> Optional[TFData]:
-        """Fetch candles and return TFData with indicators computed."""
+    _RES_MS = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000,
+               "1H": 3_600_000, "4H": 14_400_000, "1D": 86_400_000}
+
+    def _refresh_seconds(self, resolution: str) -> int:
+        s = self.config.strategy
+        return {"4H": s.refresh_4h, "1H": s.refresh_4h, "30m": s.refresh_30m,
+                "5m": s.refresh_5m, "1m": s.refresh_1m}.get(resolution, 0)
+
+    def get_candles(self, instrument: str, resolution: str, lookback: str,
+                    completed_only: Optional[bool] = None) -> Optional[TFData]:
+        """
+        Fetch candles → TFData with indicators.
+          - Caches per (instrument, resolution) for strategy.refresh_* seconds so
+            higher timeframes aren't re-pulled every scan (rate limits).
+          - When completed_only (default: strategy.use_completed_candles), the still-
+            forming last bar is dropped so "candle closes above X" means a real close.
+        """
         if not self.connected or instrument not in self.instrument_ids:
             return None
-        try:
-            # get_access_token() auto-refreshes if < 30 min left
-            self.tl.get_access_token()
+        if completed_only is None:
+            completed_only = self.config.strategy.use_completed_candles
 
+        key = (instrument, resolution, completed_only)
+        ttl = self._refresh_seconds(resolution)
+        cached = self._candle_cache.get(key)
+        if cached and ttl > 0 and (time.monotonic() - cached[0]) < ttl:
+            return cached[1]
+
+        try:
+            self.tl.get_access_token()   # auto-refreshes the JWT if < 30 min left
             df: pd.DataFrame = self.tl.get_price_history(
                 instrument_id=self.instrument_ids[instrument],
                 resolution=resolution,
@@ -702,7 +835,14 @@ class TradeManager:
             if df is None or df.empty:
                 return None
 
-            # DataFrame columns: t, o, h, l, c, v
+            # Drop the forming bar: its window hasn't closed yet
+            if completed_only and len(df) > 1:
+                res_ms = self._RES_MS.get(resolution)
+                last_t = float(df["t"].iloc[-1])
+                now_ms = time.time() * 1000
+                if res_ms and last_t + res_ms > now_ms:
+                    df = df.iloc[:-1]
+
             tf = TFData(
                 timestamps=df["t"].values.astype(float),
                 opens=df["o"].values.astype(float),
@@ -712,10 +852,12 @@ class TradeManager:
                 volumes=df["v"].values.astype(float),
             )
             tf.compute(self.config.strategy)
+            self._candle_cache[key] = (time.monotonic(), tf)
             return tf
         except Exception as e:
             logger.error(f"Candle fetch error {instrument} {resolution}: {e}")
-            return None
+            # Serve stale data rather than nothing if we have it (e.g. transient 429)
+            return cached[1] if cached else None
 
     def has_open_position(self, instrument: str) -> bool:
         """Check if we already have an open trade on this instrument."""
@@ -891,8 +1033,11 @@ class TradeManager:
                         if not broker_positions.empty else pd.DataFrame())
 
             if pos_rows.empty:
-                logger.info(f"Position {trade.position_id} ({trade.instrument}) closed — archiving")
-                self.trade_history.append({**trade.to_dict(),
+                exit_info = self._lookup_exit(trade)
+                logger.info(f"Position {trade.position_id} ({trade.instrument}) closed "
+                            f"{exit_info.get('exit_reason', '')} @ {exit_info.get('exit_price', '?')} "
+                            f"— last P&L {trade.pnl:+.2f}")
+                self.trade_history.append({**trade.to_dict(), **exit_info,
                                            "exit_time": datetime.now(timezone.utc).isoformat()})
                 trades_to_remove.append(trade)
                 changed = True
@@ -938,6 +1083,41 @@ class TradeManager:
         if changed:
             self._persist()
 
+    def _lookup_exit(self, trade: "ActiveTrade") -> dict:
+        """
+        Find the closing fill(s) for a position in ordersHistory and return
+        exit_price (qty-weighted) and a best-effort exit_reason (SL / TP / manual).
+        """
+        out: dict = {}
+        if not trade.position_id:
+            return out
+        try:
+            hist: pd.DataFrame = self.tl.get_all_orders(history=True)
+            if hist.empty:
+                return out
+            closing_side = "sell" if trade.side == "buy" else "buy"
+            rows = hist[(hist["positionId"] == int(trade.position_id)) &
+                        (hist["side"] == closing_side) &
+                        (hist["status"].astype(str).str.lower() == "filled")]
+            if rows.empty:
+                return out
+            qty = rows["filledQty"].astype(float)
+            px = rows["avgPrice"].astype(float)
+            if qty.sum() > 0:
+                out["exit_price"] = round(float((qty * px).sum() / qty.sum()), 2)
+            # Infer reason from where the last fill landed relative to SL / TP2
+            last_px = float(px.iloc[-1])
+            tol = 0.0015 * last_px
+            if trade.stop_loss and abs(last_px - trade.stop_loss) <= tol:
+                out["exit_reason"] = "(stop loss)"
+            elif trade.tp2 and abs(last_px - trade.tp2) <= tol:
+                out["exit_reason"] = "(TP2)"
+            else:
+                out["exit_reason"] = "(manual/other)"
+        except Exception as e:
+            logger.debug(f"exit lookup failed: {e}")
+        return out
+
     def calculate_stop_loss(self, instrument: str, side: str, entry_price: float) -> float:
         """Calculate SL price from $20 risk. SL distance = dollars / (lots * pip_value)."""
         icfg = self.config.instruments[instrument]
@@ -952,14 +1132,23 @@ class TradeManager:
             return round(entry_price + sl_points, 2)
 
     def get_status(self) -> dict:
+        account = self.get_account_state()
         return {
             "connected": self.connected,
             "trades_today": self.trades_today_count,
             "max_trades": self.config.max_trades_per_day,
             "active_trades": [t.to_dict() for t in self.active_trades],
             "trade_history": self.trade_history[-50:],
-            "account": self.get_account_state(),
+            "account": account,
             "account_info": self.account_info,
+            "unresolved_instruments": self.unresolved_instruments,
+            "instrument_specs": self.instrument_specs,
+            "day_start_equity": self.day_start_equity,
+            "daily_pnl": (round(float(account.get("equity") or 0) - self.day_start_equity, 2)
+                          if self.day_start_equity and account.get("equity") else None),
+            "halted_reason": self.halted_reason,
+            "market_closed": [n for n, c in self.config.instruments.items()
+                              if not self.market_open_for(c)],
         }
 
 
@@ -968,12 +1157,14 @@ class TradeManager:
 class TradingBot:
     """Main loop: scan → signal → execute → manage positions."""
 
+    # (resolution, lookback). Sized to comfortably cover BB(20)/EMA(9) + the
+    # consolidation window without blowing the broker's QUOTES_HISTORY_BARS limit.
     TF_MAP = {
-        "4H": ("4H", "30D"),
-        "1H": ("1H", "14D"),
-        "30m": ("30m", "7D"),
-        "5m":  ("5m", "2D"),
-        "1m":  ("1m", "1D"),
+        "4H": ("4H", "30D"),    # ~180 bars
+        "1H": ("1H", "7D"),     # ~168 bars
+        "30m": ("30m", "5D"),   # ~240 bars
+        "5m":  ("5m", "12H"),   # ~144 bars
+        "1m":  ("1m", "3H"),    # ~180 bars
     }
 
     def __init__(self, config: BotConfig):
@@ -1017,13 +1208,30 @@ class TradingBot:
                     continue
 
                 self.trades.maybe_roll_day()
-                # Manage existing positions EVERY cycle
+                # Manage existing positions EVERY cycle (even when halted)
                 self.trades.manage_positions()
 
+                # Kill-switch check
+                halted = self.trades.check_daily_loss(self.trades.get_account_state())
+
                 # Scan for new entries
-                if self.trades.trades_today_count < self.config.max_trades_per_day:
+                if not halted and self.trades.trades_today_count < self.config.max_trades_per_day:
                     for instrument in self.config.instruments:
                         self._scan_instrument(instrument)
+                else:
+                    # Keep the dashboard honest about why nothing is being scanned
+                    why = self.trades.halted_reason or "Max trades for today reached"
+                    for instrument in self.config.instruments:
+                        self.scan_results[instrument] = {
+                            "instrument": instrument,
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "price": self.scan_results.get(instrument, {}).get("price", 0),
+                            "4h": {"status": "PAUSED", "bias": None},
+                            "30m": {"status": "PAUSED", "confirmed": False},
+                            "5m": {"status": "PAUSED", "triggered": False, "breakout_level": None},
+                            "1m": {"status": "PAUSED", "confirmed": False},
+                            "overall": "PAUSED", "note": why,
+                        }
 
                 self.error_count = 0
                 time.sleep(self.config.scan_interval_seconds)
@@ -1053,13 +1261,34 @@ class TradingBot:
             "overall": "SCANNING",
         }
 
-        # ─── 4H ──────────────────────────────────────────────────────────
-        tf_4h = self.trades.get_candles(instrument, *self.TF_MAP["4H"])
+        # Instrument not offered by the broker → say so, don't spin
+        if instrument in self.trades.unresolved_instruments:
+            scan["overall"] = "UNAVAILABLE"
+            scan["note"] = self.trades.unresolved_instruments[instrument]
+            for k in ("4h", "30m", "5m", "1m"):
+                scan[k]["status"] = "UNAVAILABLE"
+            self.scan_results[instrument] = scan
+            return
+
+        # Market closed for this instrument (indices on the weekend)
+        icfg = self.config.instruments[instrument]
+        if not self.trades.market_open_for(icfg):
+            scan["overall"] = "MARKET CLOSED"
+            scan["note"] = "Index CFDs are closed Fri 5pm – Sun 6pm ET"
+            scan["price"] = self.scan_results.get(instrument, {}).get("price", 0)
+            for k in ("4h", "30m", "5m", "1m"):
+                scan[k]["status"] = "MARKET CLOSED"
+            self.scan_results[instrument] = scan
+            return
+
+        # ─── 4H (current price matters here, so include the forming bar) ──
+        tf_4h = self.trades.get_candles(instrument, *self.TF_MAP["4H"], completed_only=False)
         if tf_4h and tf_4h.valid():
             scan["price"] = round(tf_4h.price, 2)
             h4 = self.signals.check_4h_bias(tf_4h, instrument)
             scan["4h"] = h4
         else:
+            scan["note"] = "No 4H candle data returned — check the log for rate-limit or symbol errors"
             self.scan_results[instrument] = scan
             return
 
@@ -1149,7 +1378,37 @@ class TradingBot:
             else:
                 tp2 = max(tp2_bb, tp2_vwap) if tp2_vwap < entry_price else tp2_bb
 
-            icfg = self.config.instruments[instrument]
+            # ── Target sanity: both targets must sit on the profitable side ──
+            favorable = (lambda p: p > entry_price) if side == "buy" else (lambda p: p < entry_price)
+            if not favorable(tp2):
+                scan["note"] = (f"Setup valid but no room to TP2 ({tp2:.2f} vs entry {entry_price:.2f}) "
+                                "— skipped")
+                logger.info(f"{instrument}: {scan['note']}")
+                self.scan_results[instrument] = scan
+                return
+            if not favorable(tp1):
+                # Middle BB already behind price: no partial, ride the whole position to TP2
+                logger.info(f"{instrument}: TP1 {tp1:.2f} not beyond entry {entry_price:.2f} — "
+                            "no partial, full size to TP2")
+                tp1 = 0.0
+            # Refuse absurdly wide stops (lot size too small for the $ risk)
+            risk = abs(entry_price - sl)
+            cap = self.config.max_stop_pct_of_price
+            if cap > 0 and risk > entry_price * cap / 100.0:
+                scan["note"] = (f"Stop would be {risk:,.0f}p away ({risk/entry_price*100:.1f}% of price, cap {cap}%) "
+                                f"— ${icfg.stop_loss_dollars:.0f} risk at {icfg.lot_size} lots is too wide. "
+                                "Raise lot size or lower the $ stop in Settings. Skipped.")
+                logger.warning(f"{instrument}: {scan['note']}")
+                self.scan_results[instrument] = scan
+                return
+            # Require a sensible reward so the $ stop isn't bigger than the win
+            reward = abs(tp2 - entry_price)
+            if risk > 0 and reward < risk * 0.5:
+                scan["note"] = (f"Reward {reward:.1f}p < 0.5× risk {risk:.1f}p to TP2 — skipped")
+                logger.info(f"{instrument}: {scan['note']}")
+                self.scan_results[instrument] = scan
+                return
+
             self.trades.execute_trade(
                 instrument=instrument, side=side, lot_size=icfg.lot_size,
                 entry_price=entry_price, stop_loss=sl, tp1=tp1, tp2=tp2,

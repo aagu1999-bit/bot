@@ -19,6 +19,7 @@ from bot_engine import (
 )
 
 app = Flask(__name__, static_folder="static")
+app.json.sort_keys = False   # keep instrument order as configured
 CORS(app)
 logger = logging.getLogger("Server")
 
@@ -40,6 +41,8 @@ def load_config():
             bot_config.environment = data.get("environment", bot_config.environment)
             bot_config.max_trades_per_day = data.get("max_trades_per_day", 5)
             bot_config.scan_interval_seconds = data.get("scan_interval_seconds", 60)
+            bot_config.max_daily_loss_dollars = float(data.get("max_daily_loss_dollars", 100.0))
+            bot_config.max_stop_pct_of_price = float(data.get("max_stop_pct_of_price", 1.5))
             for k, v in data.get("strategy", {}).items():
                 if hasattr(bot_config.strategy, k):
                     setattr(bot_config.strategy, k, v)
@@ -58,6 +61,8 @@ def save_config():
         "environment": bot_config.environment,
         "max_trades_per_day": bot_config.max_trades_per_day,
         "scan_interval_seconds": bot_config.scan_interval_seconds,
+        "max_daily_loss_dollars": bot_config.max_daily_loss_dollars,
+        "max_stop_pct_of_price": bot_config.max_stop_pct_of_price,
         "strategy": asdict(bot_config.strategy),
         "instruments": {
             name: {
@@ -66,6 +71,8 @@ def save_config():
                 "key_level_proximity_pips": icfg.key_level_proximity_pips,
                 "stop_loss_dollars": icfg.stop_loss_dollars,
                 "pip_value_per_lot": icfg.pip_value_per_lot,
+                "pip_value_auto": icfg.pip_value_auto,
+                "trades_weekends": icfg.trades_weekends,
             }
             for name, icfg in bot_config.instruments.items()
         },
@@ -137,6 +144,8 @@ def dashboard():
             "trade_history": [],
             "account": {"balance": 0, "equity": 0, "free_margin": 0, "used_margin": 0, "currency": "USD"},
             "account_info": {},
+            "unresolved_instruments": {}, "instrument_specs": {}, "halted_reason": None,
+            "daily_pnl": None, "market_closed": [],
         },
         "config": {
             "instruments": {k: {"symbol": v.symbol, "lot_size": v.lot_size} for k, v in bot_config.instruments.items()},
@@ -194,6 +203,8 @@ def get_config():
         "credentials_set": bool(bot_config.username and bot_config.password and bot_config.server),
         "max_trades_per_day": bot_config.max_trades_per_day,
         "scan_interval_seconds": bot_config.scan_interval_seconds,
+        "max_daily_loss_dollars": bot_config.max_daily_loss_dollars,
+        "max_stop_pct_of_price": bot_config.max_stop_pct_of_price,
         "strategy": asdict(bot_config.strategy),
         "instruments": {
             name: {
@@ -203,6 +214,8 @@ def get_config():
                 "key_level_proximity_pips": icfg.key_level_proximity_pips,
                 "stop_loss_dollars": icfg.stop_loss_dollars,
                 "pip_value_per_lot": icfg.pip_value_per_lot,
+                "pip_value_auto": icfg.pip_value_auto,
+                "trades_weekends": icfg.trades_weekends,
             }
             for name, icfg in bot_config.instruments.items()
         },
@@ -221,6 +234,10 @@ def update_config():
         bot_config.max_trades_per_day = int(data["max_trades_per_day"])
     if "scan_interval_seconds" in data:
         bot_config.scan_interval_seconds = max(10, int(data["scan_interval_seconds"]))
+    if "max_daily_loss_dollars" in data:
+        bot_config.max_daily_loss_dollars = max(0.0, float(data["max_daily_loss_dollars"]))
+    if "max_stop_pct_of_price" in data:
+        bot_config.max_stop_pct_of_price = max(0.0, float(data["max_stop_pct_of_price"]))
     if "strategy" in data:
         for k, v in data["strategy"].items():
             if hasattr(bot_config.strategy, k):
@@ -231,7 +248,12 @@ def update_config():
             if name in bot_config.instruments:
                 for k, v in vals.items():
                     if hasattr(bot_config.instruments[name], k):
-                        setattr(bot_config.instruments[name], k, float(v) if isinstance(v, (int, float)) else v)
+                        cur = getattr(bot_config.instruments[name], k)
+                        if isinstance(cur, bool):
+                            v = bool(v)
+                        elif isinstance(cur, (int, float)):
+                            v = float(v)
+                        setattr(bot_config.instruments[name], k, v)
     save_config()
     return jsonify({"status": "updated"})
 
@@ -263,8 +285,11 @@ def add_key_level(instrument):
     level_type = data.get("type")
     price = float(data.get("price", 0))
     if level_type in ("support", "resistance") and price > 0:
-        bot_config.key_levels[instrument][level_type].append(price)
-        bot_config.key_levels[instrument][level_type].sort()
+        levels = bot_config.key_levels[instrument][level_type]
+        if any(abs(float(p) - price) < 1e-9 for p in levels):
+            return jsonify({"status": "exists", "key_levels": bot_config.key_levels[instrument]})
+        levels.append(price)
+        levels.sort()
         save_key_levels(bot_config.key_levels)
         if bot:
             bot.config.key_levels = bot_config.key_levels
