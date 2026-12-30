@@ -42,7 +42,7 @@ input,select{font-family:'JetBrains Mono',monospace;font-size:13px;padding:8px 1
   </div>
 </div>
 <div class="hdr">
-  <div class="hdr-l"><div class="logo">BB</div><div><div class="hdr-t">MTF Trading Bot</div><div class="hdr-s">BB + EMA 9 · Multi-Timeframe · v2.2</div></div></div>
+  <div class="hdr-l"><div class="logo">BB</div><div><div class="hdr-t">MTF Trading Bot</div><div class="hdr-s">BB + EMA 9 · Multi-Timeframe · v2.2.4</div></div></div>
   <div class="hdr-r">
     <div class="badge off" id="badge"><div class="dot"></div><span id="stxt">OFFLINE</span></div>
     <button class="btn btn-go" id="goBtn" onclick="startBot()">▶ Start</button>
@@ -169,13 +169,13 @@ let I=["NAS100","US30","SPX500","BTCUSD"];const A='';let D=null;
 
 function sw(t){document.querySelectorAll('.tab').forEach((e,i)=>{e.classList.toggle('on',['ov','sc','tr','lv','bt','cf'][i]===t)});document.querySelectorAll('.tc').forEach(e=>e.classList.remove('on'));document.getElementById('tc-'+t).classList.add('on')}
 
-let LOGIN_REQUIRED=false;
+const PAGE_BUILD='2.2.4';let SERVER_BUILD='';let LOGIN_REQUIRED=false;
 async function J(r){const t=await r.text();try{return JSON.parse(t)}catch(e){if(r.status===404)throw new Error('The server is running old code (route not found). In Replit click Stop, then Run, and reload this page.');throw new Error(`Server returned ${r.status}: ${t.slice(0,80)}`)}}
 async function f(){try{const r=await fetch(A+'/api/dashboard');if(r.status===401){showLogin(true);return}D=await r.json();u()}catch(e){}}
 function showLogin(on){const w=$('loginWrap');w.style.display=on?'flex':'none';if(on)setTimeout(()=>$('loginPwd')?.focus(),50)}
 async function doLogin(){const pw=$('loginPwd').value;const r=await fetch(A+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})});if(r.ok){showLogin(false);$('loginPwd').value='';await init(true)}else{$('loginErr').textContent=(await r.json()).error||'Wrong password'}}
 async function doLogout(){await fetch(A+'/api/auth/logout',{method:'POST'});location.reload()}
-async function checkAuth(){try{const a=await J(await fetch(A+'/api/auth/status'));LOGIN_REQUIRED=a.login_required;$('logoutBtn').style.display=a.login_required?'flex':'none';if(a.login_required&&!a.authed){showLogin(true);return false}return true}catch(e){return true}}
+async function checkAuth(){try{const a=await J(await fetch(A+'/api/auth/status'));LOGIN_REQUIRED=a.login_required;SERVER_BUILD=a.build||'';$('logoutBtn').style.display=a.login_required?'flex':'none';if(a.login_required&&!a.authed){showLogin(true);return false}return true}catch(e){return true}}
 function envValue(){const v=$('cEnv').value;if(v!=='custom')return v;let c=$('cEnvCustom').value.trim();if(c&&!/^https?:\/\//.test(c))c='https://'+c;return c.replace(/\/+$/,'')}
 function envChanged(){$('cEnvCustom').style.display=$('cEnv').value==='custom'?'block':'none'}
 function setEnvUI(url){const std=['https://demo.tradelocker.com','https://live.tradelocker.com'];if(std.includes(url)){$('cEnv').value=url}else if(url){$('cEnv').value='custom';$('cEnvCustom').value=url}envChanged()}
@@ -225,6 +225,7 @@ function u(){
   $('dayPnl').textContent=ts.daily_pnl==null?'—':`${ts.daily_pnl>=0?'+':''}$${(+ts.daily_pnl).toFixed(2)}`;$('dayPnl').style.color=ts.daily_pnl==null?'var(--t1)':ts.daily_pnl>=0?'var(--g)':'var(--r)';
   // Banners: halted / unavailable instruments / market closed
   let bn='';
+  if(SERVER_BUILD&&SERVER_BUILD!==PAGE_BUILD)bn+=`<div class="banner halt">⛔ Page build ${PAGE_BUILD} but the server is still running build ${SERVER_BUILD||'?'} — the old Python process is still alive. In the Replit Shell run <span class="mono">pkill -f "python server.py"</span>, then press Run.</div>`;
   if(d.config&&LOGIN_REQUIRED===false)bn+=`<div class="banner halt" style="background:var(--y-bg);border-color:var(--y-b);color:var(--y)">🔓 This dashboard has no password — anyone with the Repl URL can open it and see your settings. Add a <span class="mono">DASHBOARD_PASSWORD</span> secret in Replit (Tools → Secrets) and restart.</div>`;
   if(ts.halted_reason)bn+=`<div class="banner halt">⛔ ${ts.halted_reason}</div>`;
   const un=ts.unresolved_instruments||{};if(Object.keys(un).length)bn+=`<div class="banner info">⚠ Not available at this broker: ${Object.entries(un).map(([k,v])=>`<b>${k}</b> (${v})`).join(' · ')}</div>`;

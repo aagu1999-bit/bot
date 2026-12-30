@@ -22,6 +22,8 @@ from bot_engine import (
     load_key_levels, save_key_levels,
 )
 
+APP_BUILD = "2.2.4"
+
 app = Flask(__name__, static_folder="static")
 app.json.sort_keys = False   # keep instrument order as configured
 # No CORS: the dashboard is served from this same origin, and the login cookie
@@ -85,7 +87,12 @@ def protected(fn):
 
 @app.route("/api/auth/status")
 def auth_status():
-    return jsonify({"login_required": _login_required_enabled(), "authed": _authed()})
+    return jsonify({"login_required": _login_required_enabled(), "authed": _authed(), "build": APP_BUILD})
+
+
+@app.route("/api/version")
+def api_version():
+    return jsonify({"build": APP_BUILD})
 
 
 @app.route("/api/auth/login", methods=["POST"])
