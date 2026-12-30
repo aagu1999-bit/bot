@@ -486,8 +486,12 @@ def test_credentials():
         msg = str(e)
         hint = ""
         low = msg.lower()
-        if "401" in low or "unauthor" in low or "invalid" in low:
-            hint = "Email or password rejected — check them in the TradeLocker app."
+        if "incorrect email or password" in low or "401" in low or "unauthor" in low or "invalid" in low:
+            which = "Demo" if "demo" in env else "Live"
+            other = "Live" if which == "Demo" else "Demo"
+            hint = (f"TradeLocker rejected the login on the {which} endpoint. Most often the account belongs to "
+                    f"{other} — try switching Environment. Otherwise check the server name's exact spelling, "
+                    "and if you normally sign in with Google/magic link, set a password in the TradeLocker app first.")
         elif "server" in low or "404" in low:
             hint = "Server name not recognised — it's shown under the account switcher in TradeLocker."
         elif "demo" in env and "live" in low or "live" in env and "demo" in low:
