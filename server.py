@@ -22,7 +22,7 @@ from bot_engine import (
     load_key_levels, save_key_levels,
 )
 
-APP_BUILD = "2.4.1"
+APP_BUILD = "2.4.2"
 
 app = Flask(__name__, static_folder="static")
 app.json.sort_keys = False   # keep instrument order as configured
@@ -420,6 +420,9 @@ def update_config():
     if resolve_again and bot and bot.trades.tl:
         for name in resolve_again:
             resolved[name] = bot.trades.resolve_instrument(name)
+    if bot:
+        changed = list(data.get("instruments", {}).keys()) or None
+        bot.request_rescan(changed, "settings saved — rescanning with new values")
     return jsonify({"status": "updated", "resolved": resolved})
     save_config()
     return jsonify({"status": "updated"})

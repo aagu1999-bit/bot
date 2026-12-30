@@ -180,7 +180,7 @@ let I=["NAS100","US30","SPX500","BTCUSD"];const A='';let D=null;
 
 function sw(t){document.querySelectorAll('.tab').forEach((e,i)=>{e.classList.toggle('on',['ov','sc','tr','lv','bt','cf'][i]===t)});document.querySelectorAll('.tc').forEach(e=>e.classList.remove('on'));document.getElementById('tc-'+t).classList.add('on')}
 
-const PAGE_BUILD='2.4.1';let SERVER_BUILD='';let LOGIN_REQUIRED=false;
+const PAGE_BUILD='2.4.2';let SERVER_BUILD='';let LOGIN_REQUIRED=false;
 async function J(r){const t=await r.text();try{return JSON.parse(t)}catch(e){if(r.status===404)throw new Error('The server is running old code (route not found). In Replit click Stop, then Run, and reload this page.');throw new Error(`Server returned ${r.status}: ${t.slice(0,80)}`)}}
 async function f(){try{const r=await fetch(A+'/api/dashboard');if(r.status===401){showLogin(true);return}D=await r.json();u()}catch(e){}}
 function showLogin(on){const w=$('loginWrap');w.style.display=on?'flex':'none';if(on)setTimeout(()=>$('loginPwd')?.focus(),50)}
@@ -259,7 +259,7 @@ function u(){
 // Quick summary
 function rqs(sc){const el=$('qscan');if(!el)return;let h='';
   I.forEach(i=>{const s=sc[i];if(!s||!s['4h']){h+=`<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--bdr)"><span style="font-weight:700;width:80px">${i}</span><span class="chip ch-n">WAITING FOR FIRST SCAN</span></div>`;return}
-    if(['UNAVAILABLE','MARKET CLOSED','PAUSED'].includes(s.overall)){h+=`<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--bdr)"><span style="font-weight:700;width:80px">${i}</span><span class="mono" style="font-size:13px;color:var(--t2);width:90px">${s.price||'—'}</span><span class="chip ${s.overall==='PAUSED'?'ch-a':'ch-n'}">${s.overall}</span><span class="note" style="margin:0">${s.note||''}</span></div>`;return}
+    if(['UNAVAILABLE','MARKET CLOSED','PAUSED'].includes(s.overall)){h+=`<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--bdr)"><span style="font-weight:700;min-width:80px">${i}${s.broker_symbol&&s.broker_symbol!==i?` <span class="mono" style="font-size:10px;color:var(--t3);font-weight:400">→${s.broker_symbol}</span>`:''}</span><span class="mono" style="font-size:13px;color:var(--t2);width:90px">${s.price||'—'}</span><span class="chip ${s.overall==='PAUSED'?'ch-a':'ch-n'}">${s.overall}</span><span class="note" style="margin:0">${s.note||''}</span></div>`;return}
     const b=s['4h'].bias,h1=s['1h_confirm']||{confirmed:true,status:'not required'},c=s['30m']?.confirmed,t=s['5m']?.triggered,e=s['1m']?.confirmed;const h1on=h1.status!=='not required';
     const st=[b?'ok':'',h1on?(h1.confirmed?'ok':(b?'go':'')):(b?'ok':''),c?'ok':((b&&h1.confirmed)?'go':''),t?'ok':(c?'go':''),e?'ok':(t?'go':'')];
     const lb=['4H','1H','30m','5m','1m'];
@@ -275,11 +275,11 @@ function rqs(sc){const el=$('qscan');if(!el)return;let h='';
 // Detailed scanner
 function rds(sc){const el=$('dscan');if(!el)return;let h='';
   I.forEach(i=>{const s=sc[i];if(!s||!s['4h']){h+=`<div class="si"><div class="si-h"><span class="si-n">${i}</span><span class="chip ch-n">WAITING FOR FIRST SCAN</span></div></div>`;return}
-    if(['UNAVAILABLE','MARKET CLOSED','PAUSED'].includes(s.overall)){h+=`<div class="si"><div class="si-h"><div style="display:flex;align-items:center;gap:16px"><span class="si-n">${i}</span><span class="si-p">${s.price||'—'}</span></div><span class="chip ${s.overall==='PAUSED'?'ch-a':'ch-n'}">${s.overall}</span></div><div style="padding:12px 20px;font-size:12px;color:var(--t2)">${s.note||''}</div></div>`;return}
+    if(['UNAVAILABLE','MARKET CLOSED','PAUSED'].includes(s.overall)){h+=`<div class="si"><div class="si-h"><div style="display:flex;align-items:center;gap:16px"><span class="si-n">${i}${s.broker_symbol&&s.broker_symbol!==i?` <span class="mono" style="font-size:11px;color:var(--t3);font-weight:400">→ ${s.broker_symbol}</span>`:''}</span><span class="si-p">${s.price||'—'}</span></div><span class="chip ${s.overall==='PAUSED'?'ch-a':'ch-n'}">${s.overall}</span></div><div style="padding:12px 20px;font-size:12px;color:var(--t2)">${s.note||''}</div></div>`;return}
     const h4=s['4h']||{},h1c=s['1h_confirm']||{confirmed:true,status:'not required'},m30=s['30m']||{},m5=s['5m']||{},m1=s['1m']||{},b=h4.bias;
     const st=[b?'ok':'',(h1c.status==='not required')?(b?'ok':''):(h1c.confirmed?'ok':(b?'go':'')),m30.confirmed?'ok':((b&&h1c.confirmed)?'go':''),m5.triggered?'ok':(m30.confirmed?'go':''),m1.confirmed?'ok':(m5.triggered?'go':'')];
     h+=`<div class="si">
-      <div class="si-h"><div style="display:flex;align-items:center;gap:16px"><span class="si-n">${i}</span><span class="si-p">${s.price||'—'}</span></div>
+      <div class="si-h"><div style="display:flex;align-items:center;gap:16px"><span class="si-n">${i}${s.broker_symbol&&s.broker_symbol!==i?` <span class="mono" style="font-size:11px;color:var(--t3);font-weight:400">→ ${s.broker_symbol}</span>`:''}</span><span class="si-p">${s.price||'—'}</span></div>
         <div style="display:flex;align-items:center;gap:8px">${s.bias?.tier&&s.bias.tier!=='4H'?`<span class="chip ${s.bias.tier==='CONFLICT'?'ch-s':'ch-i'}" title="${s.bias.status||''}">${s.bias.tier}</span>`:''}${s['1h']?`<span class="chip ${s['1h'].bias==='LONG'?'ch-l':s['1h'].bias==='SHORT'?'ch-s':'ch-n'}" style="cursor:pointer" onclick="openChart('${i}','1H')" title="1H bias — click for chart">1H ${s['1h'].bias||'—'}</span>`:''}${b?`<span class="chip ${b==='LONG'?'ch-l':'ch-s'}">${b}</span>`:''}<span class="chip ${m1.confirmed?'ch-a':m5.triggered?'ch-a':m30.confirmed?'ch-i':b?'ch-p':'ch-n'}">${s.overall||'IDLE'}</span></div></div>
       <div class="tf-g">
         <div class="tf" onclick="openChart('${i}','4H')"><div class="tf-l">4H Bias ${b?`<span class="chip ${b==='LONG'?'ch-l':'ch-s'}" style="font-size:10px;padding:2px 8px">${b}</span>`:'<span class="chip ch-n" style="font-size:10px;padding:2px 8px">NEUTRAL</span>'}</div>${r4(h4)}</div>

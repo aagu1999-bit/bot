@@ -19,6 +19,7 @@ crash-safe key-level storage.
 
 import time
 import json
+import threading
 import shutil
 import logging
 import numpy as np
@@ -1505,6 +1506,19 @@ class TradingBot:
         self.scan_results: dict = {}
         self.error_count: int = 0
         self.max_consecutive_errors = 10
+        self._wake = threading.Event()   # set by request_rescan() to cut the sleep short
+
+    def request_rescan(self, instruments: Optional[list] = None, reason: str = "settings changed"):
+        """Drop cached candles and stale scan output for `instruments` (all if None) and
+        wake the loop so the scanner reflects new settings within a second or two."""
+        names = list(instruments or self.config.instruments.keys())
+        for n in names:
+            self.trades._candle_cache = {k: v for k, v in self.trades._candle_cache.items() if k[0] != n}
+            if n in self.scan_results:
+                self.scan_results[n]["overall"] = "RESCANNING…"
+                self.scan_results[n]["note"] = reason
+        logger.info(f"Rescan requested ({reason}) for {', '.join(names)}")
+        self._wake.set()
 
     def start(self):
         if not self.trades.connect():
@@ -1564,7 +1578,8 @@ class TradingBot:
                         }
 
                 self.error_count = 0
-                time.sleep(self.config.scan_interval_seconds)
+                self._wake.wait(self.config.scan_interval_seconds)
+                self._wake.clear()
 
             except KeyboardInterrupt:
                 self.stop()
@@ -1589,6 +1604,7 @@ class TradingBot:
         """Full MTF scan — always fetches ALL timeframes for dashboard display."""
         scan = {
             "instrument": instrument,
+            "broker_symbol": self.config.instruments[instrument].broker_symbol or instrument,
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "price": 0,
             "4h": {"status": "NO DATA", "bias": None},
