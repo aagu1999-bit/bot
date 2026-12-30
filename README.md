@@ -1,4 +1,4 @@
-# MTF Trading Bot — BB + EMA 9 (v2.1)
+# MTF Trading Bot — BB + EMA 9 (v2.2)
 
 Multi-timeframe day-trading bot for **NAS100, US30, SPX500, BTCUSD** on TradeLocker, using
 Bollinger Bands (20/2), EMA 9 and daily-reset VWAP.
@@ -17,14 +17,21 @@ Session: 4 AM – 3 AM ET (only 3–4 AM off), DST-aware. Max trades/day is conf
 
 ## Running on Replit
 
-1. **Import this repo** (Create Repl → Import from GitHub).
-2. **Secrets** (Tools → Secrets): add `TL_USERNAME`, `TL_PASSWORD`, `TL_SERVER`.
-   Credentials are only ever read from these — the app never stores them.
-3. **Run.** The dashboard opens in the webview.
+1. **Import this repo** (Create Repl → Import from GitHub) and press **Run**.
+2. **Protect the dashboard.** The Repl URL is public, so add a Replit Secret
+   (Tools → Secrets) called `DASHBOARD_PASSWORD` and restart. You'll be asked for it when the
+   page opens. Without it the dashboard still works but shows a warning banner.
+3. **Settings tab → TradeLocker Connection.** Pick Demo/Live, enter your server name
+   (shown under the account switcher in the TradeLocker app), email and password, click
+   **Test connection** — it logs in and lists your accounts — then **Save credentials**.
+   They're stored in a private file on the server (`credentials.json`, mode 600, git-ignored),
+   never in the repo. (Replit Secrets `TL_USERNAME` / `TL_PASSWORD` / `TL_SERVER` still work
+   as a fallback if you'd rather not store them in the app.)
 4. **Key Levels tab** → enter your 4H/1H support & resistance per instrument.
-5. **Settings tab** → check *Pip Value / Lot ($)* for each instrument against your broker's
-   contract specs. This number is what turns your $ stop into a price distance — get it wrong
-   and your risk is wrong.
+5. **Settings tab** → check each instrument's *Pip Value / Lot*. The bot auto-fills it from the
+   broker's tick spec on connect and shows what your $ stop means in points; if that line is
+   red, the stop is wider than the cap and entries on that instrument will be skipped until
+   you raise the lot size or lower the $ risk.
 6. Press **Start**. Test on **demo** first.
 
 ## What the dashboard shows
@@ -36,7 +43,8 @@ Session: 4 AM – 3 AM ET (only 3–4 AM off), DST-aware. Max trades/day is conf
   each level, and *why* a stage is or isn't confirmed.
 - **Trades** — open positions with TP1 status and live P&L; closed-trade history.
 - **Key Levels** — add/remove levels (saved atomically with a `.bak` fallback).
-- **Settings** — per-instrument lot/thresholds, strategy tunables, scan interval.
+- **Settings** — broker credentials (with Test connection), per-instrument lot/thresholds and
+  pip value, strategy tunables, daily-loss and max-stop caps, scan interval.
 
 ## Files
 
@@ -45,6 +53,7 @@ server.py          Flask API + dashboard host, watchdog that restarts a crashed 
 bot_engine.py      Strategy, signal engine, TradeLocker trade manager, position management
 static/index.html  Dashboard
 bot_config.json    Non-secret settings (tracked)
+credentials.json   Broker login saved from the dashboard (local, mode 600, git-ignored)
 key_levels.json    Your levels   (local, git-ignored)
 state.json         Open trades / daily counter (local, git-ignored — survives restarts)
 bot.log            Rolling log   (local, git-ignored)

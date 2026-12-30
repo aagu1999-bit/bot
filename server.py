@@ -1,18 +1,22 @@
 """
-Flask Server — Dashboard API + Bot Control (v2.1)
-Includes: watchdog thread for crash recovery, atomic config saves.
+Flask Server — Dashboard API + Bot Control (v2.2)
+Watchdog for crash recovery, atomic config saves, dashboard login,
+broker credentials entered from the UI (tested against TradeLocker before saving).
 """
 
 import os
 import json
 import shutil
 import time
+import secrets
+import hashlib
+import hmac
 import threading
 import logging
 from pathlib import Path
 from dataclasses import asdict
-from flask import Flask, request, jsonify, send_from_directory
-from flask_cors import CORS
+from functools import wraps
+from flask import Flask, request, jsonify, send_from_directory, session
 from bot_engine import (
     TradingBot, BotConfig, InstrumentConfig,
     load_key_levels, save_key_levels,
@@ -20,7 +24,8 @@ from bot_engine import (
 
 app = Flask(__name__, static_folder="static")
 app.json.sort_keys = False   # keep instrument order as configured
-CORS(app)
+# No CORS: the dashboard is served from this same origin, and the login cookie
+# must not be reflectable to arbitrary origins.
 logger = logging.getLogger("Server")
 
 # ─── GLOBAL STATE ─────────────────────────────────────────────────────────────
@@ -30,7 +35,120 @@ bot: TradingBot = None
 bot_thread: threading.Thread = None
 watchdog_thread: threading.Thread = None
 CONFIG_FILE = Path("bot_config.json")
+CREDS_FILE = Path("credentials.json")        # git-ignored, chmod 600
+SECRET_FILE = Path(".dashboard_secret")      # git-ignored; signs the login cookie
 bot_lock = threading.Lock()
+
+
+# ─── DASHBOARD LOGIN ─────────────────────────────────────────────────────────
+# The Replit URL is public. Because the dashboard can now hold your broker
+# password, it gets its own password: DASHBOARD_PASSWORD (Replit Secret).
+# If it isn't set, the dashboard stays open but shows a warning banner.
+
+def _load_or_create_secret() -> str:
+    env = os.environ.get("FLASK_SECRET_KEY")
+    if env:
+        return env
+    if SECRET_FILE.exists():
+        return SECRET_FILE.read_text().strip()
+    s = secrets.token_hex(32)
+    SECRET_FILE.write_text(s)
+    try:
+        os.chmod(SECRET_FILE, 0o600)
+    except OSError:
+        pass
+    return s
+
+app.secret_key = _load_or_create_secret()
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                  PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 14)
+DASHBOARD_PASSWORD = os.environ.get("DASHBOARD_PASSWORD", "")
+
+
+def _login_required_enabled() -> bool:
+    return bool(DASHBOARD_PASSWORD)
+
+
+def _authed() -> bool:
+    return (not _login_required_enabled()) or session.get("authed") is True
+
+
+def protected(fn):
+    """Gate an API route behind the dashboard password when one is configured."""
+    @wraps(fn)
+    def wrapper(*a, **kw):
+        if not _authed():
+            return jsonify({"error": "login_required"}), 401
+        return fn(*a, **kw)
+    return wrapper
+
+
+@app.route("/api/auth/status")
+def auth_status():
+    return jsonify({"login_required": _login_required_enabled(), "authed": _authed()})
+
+
+@app.route("/api/auth/login", methods=["POST"])
+def auth_login():
+    if not _login_required_enabled():
+        return jsonify({"status": "open"})
+    pw = (request.json or {}).get("password", "")
+    if hmac.compare_digest(pw.encode(), DASHBOARD_PASSWORD.encode()):
+        session.permanent = True
+        session["authed"] = True
+        return jsonify({"status": "ok"})
+    time.sleep(1.0)   # slow down guessing
+    return jsonify({"error": "Wrong password"}), 403
+
+
+@app.route("/api/auth/logout", methods=["POST"])
+def auth_logout():
+    session.clear()
+    return jsonify({"status": "ok"})
+
+
+# ─── BROKER CREDENTIALS ──────────────────────────────────────────────────────
+# Priority: credentials saved from the dashboard > Replit Secrets (env vars).
+
+def load_credentials() -> str:
+    """Returns where the active credentials came from: 'file', 'env', or ''."""
+    src = ""
+    u, p, s = os.environ.get("TL_USERNAME", ""), os.environ.get("TL_PASSWORD", ""), os.environ.get("TL_SERVER", "")
+    if u and p and s:
+        src = "env"
+    if CREDS_FILE.exists():
+        try:
+            d = json.loads(CREDS_FILE.read_text())
+            if d.get("username") and d.get("password") and d.get("server"):
+                u, p, s = d["username"], d["password"], d["server"]
+                if d.get("environment"):
+                    bot_config.environment = d["environment"]
+                src = "file"
+        except Exception as e:
+            logger.error(f"credentials.json unreadable: {e}")
+    bot_config.username, bot_config.password, bot_config.server = u, p, s
+    return src
+
+
+def save_credentials(username: str, password: str, server: str, environment: str) -> None:
+    tmp = CREDS_FILE.with_name(CREDS_FILE.name + ".tmp")
+    tmp.write_text(json.dumps({"username": username, "password": password,
+                               "server": server, "environment": environment}))
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    tmp.replace(CREDS_FILE)
+
+
+def clear_credentials() -> None:
+    if CREDS_FILE.exists():
+        CREDS_FILE.unlink()
+    load_credentials()   # fall back to env vars if present
+
+
+def credentials_complete() -> bool:
+    return bool(bot_config.username and bot_config.password and bot_config.server)
 
 
 def load_config():
@@ -129,6 +247,7 @@ def index():
 
 
 @app.route("/api/dashboard")
+@protected
 def dashboard():
     if bot:
         return jsonify(bot.get_dashboard_data())
@@ -159,14 +278,15 @@ def dashboard():
 # ─── ROUTES: BOT CONTROL ─────────────────────────────────────────────────────
 
 @app.route("/api/bot/start", methods=["POST"])
+@protected
 def start_bot():
     global bot, bot_thread, watchdog_thread
     with bot_lock:
         if bot and bot.running:
             return jsonify({"status": "already_running"})
-        if not (bot_config.username and bot_config.password and bot_config.server):
+        if not credentials_complete():
             return jsonify({"status": "error",
-                            "error": "Set TL_USERNAME, TL_PASSWORD and TL_SERVER in Replit Secrets first"}), 400
+                            "error": "Enter your TradeLocker email, password and server in Settings first"}), 400
 
         bot_config.key_levels = load_key_levels()
         bot = TradingBot(bot_config)
@@ -182,6 +302,7 @@ def start_bot():
 
 
 @app.route("/api/bot/stop", methods=["POST"])
+@protected
 def stop_bot():
     global bot
     with bot_lock:
@@ -194,13 +315,16 @@ def stop_bot():
 # ─── ROUTES: CONFIG ──────────────────────────────────────────────────────────
 
 @app.route("/api/config", methods=["GET"])
+@protected
 def get_config():
     return jsonify({
         "environment": bot_config.environment,
         # Read-only: credentials are set via Replit Secrets, never through the API
         "username": bot_config.username,
         "server": bot_config.server,
-        "credentials_set": bool(bot_config.username and bot_config.password and bot_config.server),
+        "credentials_set": credentials_complete(),
+        "credentials_source": CREDS_SOURCE,
+        "login_required": _login_required_enabled(),
         "max_trades_per_day": bot_config.max_trades_per_day,
         "scan_interval_seconds": bot_config.scan_interval_seconds,
         "max_daily_loss_dollars": bot_config.max_daily_loss_dollars,
@@ -223,11 +347,11 @@ def get_config():
 
 
 @app.route("/api/config", methods=["POST"])
+@protected
 def update_config():
     data = request.json or {}
     if any(k in data for k in ("username", "password", "server")):
-        return jsonify({"error": "Credentials must be set via TL_USERNAME / TL_PASSWORD / TL_SERVER "
-                                 "in Replit Secrets, not through the API"}), 400
+        return jsonify({"error": "Use /api/credentials for broker credentials"}), 400
     if "environment" in data:
         bot_config.environment = data["environment"]
     if "max_trades_per_day" in data:
@@ -261,11 +385,13 @@ def update_config():
 # ─── ROUTES: KEY LEVELS ──────────────────────────────────────────────────────
 
 @app.route("/api/key-levels", methods=["GET"])
+@protected
 def get_key_levels():
     return jsonify(bot_config.key_levels)
 
 
 @app.route("/api/key-levels", methods=["POST"])
+@protected
 def update_key_levels():
     data = request.json
     for instrument, levels in data.items():
@@ -278,6 +404,7 @@ def update_key_levels():
 
 
 @app.route("/api/key-levels/<instrument>", methods=["POST"])
+@protected
 def add_key_level(instrument):
     if instrument not in bot_config.key_levels:
         return jsonify({"error": f"Unknown instrument: {instrument}"}), 400
@@ -298,6 +425,7 @@ def add_key_level(instrument):
 
 
 @app.route("/api/key-levels/<instrument>/<level_type>/<int:idx>", methods=["DELETE"])
+@protected
 def delete_key_level(instrument, level_type, idx):
     if instrument in bot_config.key_levels and level_type in bot_config.key_levels[instrument]:
         levels = bot_config.key_levels[instrument][level_type]
@@ -310,9 +438,102 @@ def delete_key_level(instrument, level_type, idx):
     return jsonify({"error": "Not found"}), 404
 
 
+# ─── ROUTES: BROKER CREDENTIALS ──────────────────────────────────────────────
+
+def _try_broker_login(username: str, password: str, server: str, environment: str) -> dict:
+    """Log in to TradeLocker without starting the bot; return the accounts found."""
+    from tradelocker import TLAPI
+    tl = TLAPI(environment=environment, username=username, password=password,
+               server=server, log_level="warning")
+    accounts = tl.get_all_accounts()
+    rows = []
+    for _, r in accounts.iterrows():
+        rows.append({"id": int(r["id"]), "name": str(r.get("name", "")),
+                     "accNum": int(r["accNum"]), "currency": str(r.get("currency", "")),
+                     "balance": float(r.get("accountBalance", 0) or 0)})
+    return {"account_id": int(tl.account_id), "acc_num": int(tl.acc_num),
+            "account_name": getattr(tl, "account_name", ""), "accounts": rows}
+
+
+@app.route("/api/credentials", methods=["GET"])
+@protected
+def get_credentials():
+    return jsonify({
+        "username": bot_config.username,
+        "server": bot_config.server,
+        "environment": bot_config.environment,
+        "has_password": bool(bot_config.password),
+        "complete": credentials_complete(),
+        "source": CREDS_SOURCE,
+    })
+
+
+@app.route("/api/credentials/test", methods=["POST"])
+@protected
+def test_credentials():
+    """Try the credentials in the request body (or the saved ones) and report what we see."""
+    d = request.json or {}
+    u = d.get("username") or bot_config.username
+    p = d.get("password") or bot_config.password
+    sv = d.get("server") or bot_config.server
+    env = d.get("environment") or bot_config.environment
+    if not (u and p and sv):
+        return jsonify({"ok": False, "error": "Email, password and server are all required"}), 400
+    try:
+        info = _try_broker_login(u, p, sv, env)
+        return jsonify({"ok": True, **info})
+    except Exception as e:
+        msg = str(e)
+        hint = ""
+        low = msg.lower()
+        if "401" in low or "unauthor" in low or "invalid" in low:
+            hint = "Email or password rejected — check them in the TradeLocker app."
+        elif "server" in low or "404" in low:
+            hint = "Server name not recognised — it's shown under the account switcher in TradeLocker."
+        elif "demo" in env and "live" in low or "live" in env and "demo" in low:
+            hint = "This account may belong to the other environment (Demo vs Live)."
+        return jsonify({"ok": False, "error": msg[:300], "hint": hint}), 400
+
+
+@app.route("/api/credentials", methods=["POST"])
+@protected
+def set_credentials():
+    """Save credentials to the server (git-ignored, mode 600) after a successful login test."""
+    global CREDS_SOURCE
+    d = request.json or {}
+    u, p, sv = d.get("username", "").strip(), d.get("password", ""), d.get("server", "").strip()
+    env = d.get("environment") or bot_config.environment
+    if not p and bot_config.password and u == bot_config.username and sv == bot_config.server:
+        p = bot_config.password   # keep existing password if the field was left blank
+    if not (u and p and sv):
+        return jsonify({"error": "Email, password and server are all required"}), 400
+    try:
+        info = _try_broker_login(u, p, sv, env)
+    except Exception as e:
+        return jsonify({"error": f"Not saved — login failed: {str(e)[:200]}"}), 400
+    save_credentials(u, p, sv, env)
+    bot_config.username, bot_config.password, bot_config.server, bot_config.environment = u, p, sv, env
+    CREDS_SOURCE = "file"
+    logger.info(f"Broker credentials saved from dashboard for {u} on {sv} ({'demo' if 'demo' in env else 'live'})")
+    return jsonify({"status": "saved", **info})
+
+
+@app.route("/api/credentials", methods=["DELETE"])
+@protected
+def delete_credentials():
+    global CREDS_SOURCE
+    with bot_lock:
+        if bot and bot.running:
+            return jsonify({"error": "Stop the bot before clearing credentials"}), 400
+    clear_credentials()
+    CREDS_SOURCE = load_credentials()
+    return jsonify({"status": "cleared", "fallback": CREDS_SOURCE})
+
+
 # ─── ROUTES: LOGS ────────────────────────────────────────────────────────────
 
 @app.route("/api/logs")
+@protected
 def get_logs():
     """Return last N lines of bot.log for the dashboard."""
     n = int(request.args.get("n", 50))
@@ -329,13 +550,14 @@ def get_logs():
 load_config()
 bot_config.key_levels = load_key_levels()
 
-# Credentials come ONLY from environment variables (Replit Secrets)
-bot_config.username = os.environ.get("TL_USERNAME", "")
-bot_config.password = os.environ.get("TL_PASSWORD", "")
-bot_config.server = os.environ.get("TL_SERVER", "")
-if not (bot_config.username and bot_config.password and bot_config.server):
-    logging.warning("TL_USERNAME / TL_PASSWORD / TL_SERVER not all set — "
-                    "the dashboard will load but the bot cannot start until they are.")
+# Broker credentials: dashboard-saved file first, then Replit Secrets
+CREDS_SOURCE = load_credentials()
+if not credentials_complete():
+    logging.warning("No TradeLocker credentials yet — enter them in the dashboard Settings tab "
+                    "(or set TL_USERNAME / TL_PASSWORD / TL_SERVER in Replit Secrets).")
+if not _login_required_enabled():
+    logging.warning("DASHBOARD_PASSWORD is not set — anyone with this Repl's URL can open the dashboard. "
+                    "Add DASHBOARD_PASSWORD in Replit Secrets to require a login.")
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))

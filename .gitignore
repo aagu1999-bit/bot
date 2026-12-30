@@ -18,3 +18,8 @@ bot_config.json.bak
 *.tmp
 *.log
 *.zip
+
+# Dashboard-saved secrets
+credentials.json
+credentials.json.tmp
+.dashboard_secret
