@@ -180,7 +180,7 @@ let I=["NAS100","US30","SPX500","BTCUSD"];const A='';let D=null;
 
 function sw(t){document.querySelectorAll('.tab').forEach((e,i)=>{e.classList.toggle('on',['ov','sc','tr','lv','bt','cf'][i]===t)});document.querySelectorAll('.tc').forEach(e=>e.classList.remove('on'));document.getElementById('tc-'+t).classList.add('on')}
 
-const PAGE_BUILD='2.4.0';let SERVER_BUILD='';let LOGIN_REQUIRED=false;
+const PAGE_BUILD='2.4.1';let SERVER_BUILD='';let LOGIN_REQUIRED=false;
 async function J(r){const t=await r.text();try{return JSON.parse(t)}catch(e){if(r.status===404)throw new Error('The server is running old code (route not found). In Replit click Stop, then Run, and reload this page.');throw new Error(`Server returned ${r.status}: ${t.slice(0,80)}`)}}
 async function f(){try{const r=await fetch(A+'/api/dashboard');if(r.status===401){showLogin(true);return}D=await r.json();u()}catch(e){}}
 function showLogin(on){const w=$('loginWrap');w.style.display=on?'flex':'none';if(on)setTimeout(()=>$('loginPwd')?.focus(),50)}

@@ -51,9 +51,13 @@ def fetch_history(tm: TradeManager, instrument: str, resolution: str,
     limit; cache to disk so re-runs are instant.
     """
     CACHE_DIR.mkdir(exist_ok=True)
-    cache = CACHE_DIR / f"{instrument}_{resolution}_{days}d.parquet"
+    # Cache as pickle: needs no optional engine (pyarrow isn't always installed on Replit).
+    cache = CACHE_DIR / f"{instrument}_{resolution}_{days}d.pkl"
     if cache.exists() and (time.time() - cache.stat().st_mtime) < 6 * 3600:
-        return pd.read_parquet(cache)
+        try:
+            return pd.read_pickle(cache)
+        except Exception:
+            cache.unlink(missing_ok=True)
 
     iid = tm.instrument_ids[instrument]
     try:
@@ -89,7 +93,10 @@ def fetch_history(tm: TradeManager, instrument: str, resolution: str,
     out = (pd.concat(frames).drop_duplicates("t").sort_values("t").reset_index(drop=True))
     for c in ("t", "o", "h", "l", "c", "v"):
         out[c] = out[c].astype(float)
-    out.to_parquet(cache, index=False)
+    try:
+        out.to_pickle(cache)
+    except Exception as e:   # caching is a convenience, never a reason to fail
+        logger.warning(f"could not cache {instrument} {resolution}: {e}")
     return out
 
 
