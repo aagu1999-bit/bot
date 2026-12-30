@@ -44,6 +44,80 @@ logger = logging.getLogger("TradingBot")
 
 ET = ZoneInfo("America/New_York")
 
+
+# ─── OIDC-AWARE TRADELOCKER CLIENT ───────────────────────────────────────────
+# Some brokers sign users into TradeLocker through an OpenID identity provider
+# (authorization_code + PKCE, client "frontend-web-live"). Those accounts can't use
+# the email/password API route, and their refresh tokens must be renewed at the
+# OpenID token endpoint — not TradeLocker's /auth/jwt/refresh. This subclass
+# derives the endpoint + client id from the token's own `iss` / `azp` claims and
+# overrides the refresh so the library's auto-refresh keeps working (≈30 days).
+
+def decode_jwt_claims(token: str) -> dict:
+    try:
+        import jwt as _jwt
+        return _jwt.decode(token, options={"verify_signature": False})
+    except Exception:
+        return {}
+
+
+def oidc_endpoint_from_token(token: str) -> tuple[str, str]:
+    """Returns (token_endpoint_url, client_id) or ('', '') when not an OIDC token."""
+    c = decode_jwt_claims(token)
+    iss = str(c.get("iss") or "").rstrip("/")
+    azp = str(c.get("azp") or "")
+    if iss and "/realms/" in iss:
+        return f"{iss}/protocol/openid-connect/token", azp or "frontend-web-live"
+    return "", azp
+
+
+class OIDCTLAPI(TLAPI):
+    """TLAPI that refreshes OpenID tokens at the identity provider."""
+    oidc_token_url: str = ""
+    oidc_client_id: str = ""
+
+    def refresh_access_tokens(self) -> None:  # type: ignore[override]
+        if not self.oidc_token_url:
+            return super().refresh_access_tokens()
+        import requests as _rq
+        r = _rq.post(self.oidc_token_url, data={
+            "grant_type": "refresh_token",
+            "client_id": self.oidc_client_id or "frontend-web-live",
+            "refresh_token": self._refresh_token,
+        }, timeout=(10, 30))
+        if r.status_code != 200:
+            raise TLAPIException(f"Cannot fetch or refresh authentication tokens via OpenID "
+                                 f"({r.status_code}): {r.text[:200]}")
+        j = r.json()
+        self._access_token = j["access_token"]
+        # Keycloak usually rotates the refresh token; keep the new one if given
+        self._refresh_token = j.get("refresh_token") or self._refresh_token
+        self.log.info("Refreshed TradeLocker session via OpenID")
+        try:
+            on_rotate = getattr(self, "_on_token_rotate", None)
+            if on_rotate:
+                on_rotate(self._access_token, self._refresh_token)
+        except Exception:
+            pass
+
+
+def make_tl_client(environment: str, username: str = "", password: str = "", server: str = "",
+                   access_token: str = "", refresh_token: str = "", account_id: int = 0,
+                   log_level: str = "warning") -> TLAPI:
+    """Build the right client for the credentials given (password vs. tokens / OpenID)."""
+    kw: dict = dict(environment=environment, log_level=log_level)
+    if account_id:
+        kw["account_id"] = int(account_id)
+    if access_token and refresh_token and not password:
+        kw.update(access_token=access_token.strip(), refresh_token=refresh_token.strip())
+        url, cid = oidc_endpoint_from_token(access_token.strip())
+        if url:
+            cls = type("OIDCTLAPIBound", (OIDCTLAPI,), {"oidc_token_url": url, "oidc_client_id": cid})
+            return cls(**kw)
+        return TLAPI(**kw)
+    kw.update(username=username, password=password, server=server)
+    return TLAPI(**kw)
+
 # ─── CONFIGURATION ───────────────────────────────────────────────────────────
 
 @dataclass
@@ -674,17 +748,28 @@ class TradeManager:
     def connect(self) -> bool:
         """Connect to TradeLocker using verified TLAPI constructor."""
         try:
-            kw = dict(environment=self.config.environment, log_level="warning")
-            if self.config.access_token and self.config.refresh_token and not self.config.password:
-                kw.update(access_token=self.config.access_token, refresh_token=self.config.refresh_token)
-                auth_mode = "tokens"
-            else:
-                kw.update(username=self.config.username, password=self.config.password,
-                          server=self.config.server)
-                auth_mode = "password"
-            if self.config.account_id:
-                kw["account_id"] = int(self.config.account_id)
-            self.tl = TLAPI(**kw)
+            use_tokens = bool(self.config.access_token and self.config.refresh_token
+                              and not self.config.password)
+            self.tl = make_tl_client(
+                environment=self.config.environment,
+                username=self.config.username, password=self.config.password,
+                server=self.config.server,
+                access_token=self.config.access_token, refresh_token=self.config.refresh_token,
+                account_id=self.config.account_id,
+            )
+            auth_mode = ("openid" if getattr(self.tl, "oidc_token_url", "") else "tokens") if use_tokens else "password"
+            if use_tokens:
+                # Keep rotated tokens so a restart doesn't need a fresh paste
+                def _rotate(at, rt, cfg=self.config):
+                    cfg.access_token, cfg.refresh_token = at, rt
+                    cb = getattr(cfg, "_persist_tokens", None)
+                    if cb:
+                        cb(at, rt)
+                self.tl._on_token_rotate = _rotate
+                exp = decode_jwt_claims(self.config.refresh_token).get("exp")
+                if exp:
+                    days = (exp - time.time()) / 86400
+                    logger.info(f"Session refresh token valid for ~{days:.1f} more days")
             logger.info(f"Authenticated with TradeLocker via {auth_mode}")
             # TLAPI sets .account_id, .acc_num, .account_name on init
             self.account_info = {

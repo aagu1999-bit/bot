@@ -452,23 +452,24 @@ def delete_key_level(instrument, level_type, idx):
 def _try_broker_login(username: str, password: str, server: str, environment: str,
                       access_token: str = "", refresh_token: str = "", account_id: int = 0) -> dict:
     """Log in to TradeLocker (password or tokens) without starting the bot; list the accounts."""
-    from tradelocker import TLAPI
-    kw = dict(environment=environment, log_level="warning")
-    if access_token and refresh_token and not password:
-        kw.update(access_token=access_token.strip(), refresh_token=refresh_token.strip())
-    else:
-        kw.update(username=username, password=password, server=server)
-    if account_id:
-        kw["account_id"] = int(account_id)
-    tl = TLAPI(**kw)
+    from bot_engine import make_tl_client, decode_jwt_claims
+    tl = make_tl_client(environment, username, password, server,
+                        access_token, refresh_token, account_id)
     accounts = tl.get_all_accounts()
     rows = []
     for _, r in accounts.iterrows():
         rows.append({"id": int(r["id"]), "name": str(r.get("name", "")),
                      "accNum": int(r["accNum"]), "currency": str(r.get("currency", "")),
                      "balance": float(r.get("accountBalance", 0) or 0)})
-    return {"account_id": int(tl.account_id), "acc_num": int(tl.acc_num),
+    info = {"account_id": int(tl.account_id), "acc_num": int(tl.acc_num),
             "account_name": getattr(tl, "account_name", ""), "accounts": rows}
+    if access_token and refresh_token and not password:
+        exp = decode_jwt_claims(refresh_token.strip()).get("exp")
+        info["session_days_left"] = round((exp - time.time()) / 86400, 1) if exp else None
+        info["oidc"] = bool(getattr(tl, "oidc_token_url", ""))
+        # the client may already have rotated the tokens during this call
+        info["_rotated"] = (tl._access_token, tl._refresh_token)
+    return info
 
 
 @app.route("/api/credentials", methods=["GET"])
@@ -506,7 +507,8 @@ def test_credentials():
                                               "(or paste access + refresh tokens)"}), 400
     try:
         info = _try_broker_login(u, p, sv, env, at if use_tokens else "", rt if use_tokens else "", aid)
-        return jsonify({"ok": True, "auth_mode": "tokens" if use_tokens else "password", **info})
+        info.pop("_rotated", None)
+        return jsonify({"ok": True, "auth_mode": ("openid" if info.get("oidc") else "tokens") if use_tokens else "password", **info})
     except Exception as e:
         msg = str(e)
         hint = ""
@@ -548,6 +550,10 @@ def set_credentials():
         return jsonify({"error": f"Not saved — login failed: {str(e)[:200]}"}), 400
     if use_tokens:
         p = ""   # token mode: never keep a (wrong) password around
+        rot = info.pop("_rotated", None)
+        if rot and rot[0] and rot[1]:
+            at, rt = rot
+    info.pop("_rotated", None)
     save_credentials(u, p, sv, env, at if use_tokens else "", rt if use_tokens else "", aid)
     bot_config.username, bot_config.password, bot_config.server, bot_config.environment = u, p, sv, env
     bot_config.access_token, bot_config.refresh_token, bot_config.account_id = (at if use_tokens else ""), (rt if use_tokens else ""), aid
@@ -591,6 +597,18 @@ bot_config.key_levels = load_key_levels()
 
 # Broker credentials: dashboard-saved file first, then Replit Secrets
 CREDS_SOURCE = load_credentials()
+
+def _persist_rotated_tokens(at: str, rt: str) -> None:
+    """Called by the engine when the OpenID refresh rotates the tokens."""
+    try:
+        if CREDS_FILE.exists():
+            d = json.loads(CREDS_FILE.read_text())
+            d["access_token"], d["refresh_token"] = at, rt
+            tmp = CREDS_FILE.with_name(CREDS_FILE.name + ".tmp")
+            tmp.write_text(json.dumps(d)); os.chmod(tmp, 0o600); tmp.replace(CREDS_FILE)
+    except Exception as e:
+        logger.warning(f"Could not persist rotated tokens: {e}")
+bot_config._persist_tokens = _persist_rotated_tokens
 if not credentials_complete():
     logging.warning("No TradeLocker credentials yet — enter them in the dashboard Settings tab "
                     "(or set TL_USERNAME / TL_PASSWORD / TL_SERVER in Replit Secrets).")
