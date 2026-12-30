@@ -179,6 +179,11 @@ async function checkAuth(){try{const a=await J(await fetch(A+'/api/auth/status')
 function envValue(){const v=$('cEnv').value;if(v!=='custom')return v;let c=$('cEnvCustom').value.trim();if(c&&!/^https?:\/\//.test(c))c='https://'+c;return c.replace(/\/+$/,'')}
 function envChanged(){$('cEnvCustom').style.display=$('cEnv').value==='custom'?'block':'none'}
 function setEnvUI(url){const std=['https://demo.tradelocker.com','https://live.tradelocker.com'];if(std.includes(url)){$('cEnv').value=url}else if(url){$('cEnv').value='custom';$('cEnvCustom').value=url}envChanged()}
+let AUTH_MODE='password';
+function setAuthMode(m){AUTH_MODE=m;const tk=m==='tokens';const rb=document.querySelector(`input[name=authMode][value=${m}]`);if(rb)rb.checked=true;
+  $('modePwLbl').style.borderColor=tk?'var(--bdr)':'var(--g)';$('modeTkLbl').style.borderColor=tk?'var(--g)':'var(--bdr)';
+  ['cPwd','cSrv'].forEach(id=>{const e=$(id);e.disabled=tk;e.style.opacity=tk?.4:1;if(tk)e.value=''});
+  $('tokenBox').open=tk;$('tokenBox').style.opacity=tk?1:.6;['cAT','cRT'].forEach(id=>{$(id).disabled=!tk})}
 function tokensFromInputs(){let at=$('cAT').value.trim(),rt=$('cRT').value.trim();if((at||rt)&&AUTH_MODE!=='tokens')setAuthMode('tokens');
   // Accept raw JSON OR DevTools' pretty-printed text: pull the two JWTs out by their labels
   const grab=(txt,key)=>{const m=txt.match(new RegExp(key+'[\\s":=]+([A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+)'));return m?m[1]:''};
