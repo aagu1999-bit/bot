@@ -161,14 +161,12 @@ function envValue(){const v=$('cEnv').value;if(v!=='custom')return v;let c=$('cE
 function envChanged(){$('cEnvCustom').style.display=$('cEnv').value==='custom'?'block':'none'}
 function setEnvUI(url){const std=['https://demo.tradelocker.com','https://live.tradelocker.com'];if(std.includes(url)){$('cEnv').value=url}else if(url){$('cEnv').value='custom';$('cEnvCustom').value=url}envChanged()}
 function tokensFromInputs(){let at=$('cAT').value.trim(),rt=$('cRT').value.trim();if((at||rt)&&AUTH_MODE!=='tokens')setAuthMode('tokens');
-  // Accept the whole oidc-client JSON blob (from Local Storage `tlx-oidc:user:…`) pasted into either box
-  for(const raw of [at,rt]){if(raw.startsWith('{')){try{const o=JSON.parse(raw);if(o.access_token&&o.refresh_token){at=o.access_token;rt=o.refresh_token;$('cAT').value=at;$('cRT').value=rt;break}}catch(e){}}}
+  // Accept raw JSON OR DevTools' pretty-printed text: pull the two JWTs out by their labels
+  const grab=(txt,key)=>{const m=txt.match(new RegExp(key+'[\\s":=]+([A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+)'));return m?m[1]:''};
+  for(const raw of [at,rt]){if(!raw)continue;const isJwt=/^[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+$/.test(raw);if(isJwt)continue;
+    let a='',r='';try{const o=JSON.parse(raw);a=o.access_token||'';r=o.refresh_token||''}catch(e){a=grab(raw,'access_token');r=grab(raw,'refresh_token')}
+    if(a&&r){at=a;rt=r;$('cAT').value=a;$('cRT').value=r;break}}
   return {at,rt}}
-let AUTH_MODE='password';
-function setAuthMode(m){AUTH_MODE=m;const tk=m==='tokens';document.querySelector(`input[name=authMode][value=${m}]`).checked=true;
-  $('modePwLbl').style.borderColor=tk?'var(--bdr)':'var(--g)';$('modeTkLbl').style.borderColor=tk?'var(--g)':'var(--bdr)';
-  ['cPwd','cSrv'].forEach(id=>{const e=$(id);e.disabled=tk;e.style.opacity=tk?.4:1;if(tk)e.value=''});
-  $('tokenBox').open=tk;$('tokenBox').style.opacity=tk?1:.6;['cAT','cRT'].forEach(id=>{$(id).disabled=!tk})}
 function credBody(){const {at,rt}=tokensFromInputs();const tk=AUTH_MODE==='tokens';
   return {auth_mode:AUTH_MODE,username:$('cUsr').value.trim().toLowerCase(),password:tk?'':$('cPwd').value,server:tk?'':$('cSrv').value.trim(),environment:envValue(),access_token:tk?at:'',refresh_token:tk?rt:'',account_id:+($('cAcct').value||0)}}
 function credMsg(html,ok){$('credResult').innerHTML=`<div class="banner ${ok?'info':'halt'}" style="margin:0;${ok?'background:var(--g-bg);border-color:var(--g-b);color:var(--g)':''}">${html}</div>`}
