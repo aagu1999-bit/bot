@@ -134,6 +134,18 @@ class InstrumentConfig:
     pip_value_auto: bool = True
     # Indices are closed Fri 5pm → Sun 6pm ET; crypto trades through.
     trades_weekends: bool = False
+    # "Respecting a level" tolerance for the 1H/30m confirmation, in points.
+    # 0 = fall back to the strategy-wide value. 10 points is 0.05% on NAS100 but
+    # 0.17% on SPX500, so each instrument should have its own.
+    confirm_proximity_pips: float = 0.0
+    # The symbol actually traded at the broker (e.g. "NAS100.mini", "US100m").
+    # Empty = same as the strategy name. Lets the NAS100 logic trade the mini contract.
+    broker_symbol: str = ""
+    # How the stop is sized. "dollars": fixed $ risk, distance in points follows from lot size
+    # (the original rule). "points": fixed distance in points, $ risk follows from lot size —
+    # the only workable mode for a small account on a mini contract at the broker's minimum lot.
+    stop_mode: str = "dollars"
+    stop_loss_points: float = 150.0
 
 
 @dataclass
@@ -142,7 +154,9 @@ class StrategyConfig:
     ema_period: int = 9
     bb_period: int = 20
     bb_std_dev: float = 2.0
-    confirmation_proximity_pips: float = 10.0   # 30m "respecting a level" distance
+    confirmation_proximity_pips: float = 10.0   # fallback "respecting a level" distance (points)
+    require_1h_confirmation: bool = True        # 4H bias → 1H confirm → 30m confirm (the chain as described)
+    min_reward_risk: float = 0.5                # skip if distance to TP2 < this × stop distance
     consolidation_window: int = 4               # 5m candles that define the range
     tp1_partial_fraction: float = 0.5           # close 50% at TP1
     # Order fill verification
@@ -185,6 +199,9 @@ class BotConfig:
     # Sanity cap: refuse an entry whose stop would sit further than this % of
     # price away (a $20 stop at 0.01 lots on NAS100 is ~20,000 points — not a stop).
     max_stop_pct_of_price: float = 1.5
+    # Pre-trade affordability: a new position's estimated margin may use at most this
+    # share of availableFunds. Keeps a small account from being margin-called by one trade.
+    max_margin_pct_of_funds: float = 40.0
     # Session: 4 AM – 3 AM ET (only 3-4 AM off)
     session_start_hour_et: int = 4
     session_end_hour_et: int = 3
@@ -195,23 +212,23 @@ class BotConfig:
         "NAS100": InstrumentConfig(
             symbol="NAS100", lot_size=0.01,
             bb_extension_pips=150.0, key_level_proximity_pips=50.0,
-            stop_loss_dollars=20.0, pip_value_per_lot=0.10,
+            stop_loss_dollars=20.0, pip_value_per_lot=0.10, confirm_proximity_pips=10.0,
         ),
         "US30": InstrumentConfig(
             symbol="US30", lot_size=0.01,
             bb_extension_pips=100.0, key_level_proximity_pips=35.0,
-            stop_loss_dollars=20.0, pip_value_per_lot=0.10,
+            stop_loss_dollars=20.0, pip_value_per_lot=0.10, confirm_proximity_pips=20.0,
         ),
         "SPX500": InstrumentConfig(
             symbol="SPX500", lot_size=0.01,
             bb_extension_pips=30.0, key_level_proximity_pips=10.0,
-            stop_loss_dollars=20.0, pip_value_per_lot=0.10,
+            stop_loss_dollars=20.0, pip_value_per_lot=0.10, confirm_proximity_pips=3.0,
         ),
         "BTCUSD": InstrumentConfig(
             symbol="BTCUSD", lot_size=0.001,
             bb_extension_pips=500.0, key_level_proximity_pips=200.0,
             stop_loss_dollars=20.0, pip_value_per_lot=1.0,
-            trades_weekends=True,
+            trades_weekends=True, confirm_proximity_pips=60.0,
         ),
     })
     key_levels: dict = field(default_factory=lambda: {
@@ -489,22 +506,26 @@ class SignalEngine:
                     "status": f"{b4} · C-setup (4H only) · size ×{s.size_mult_4h_only:g}"}
         return {"bias": None, "tier": None, "size_mult": 0.0, "status": "NEUTRAL"}
 
-    def check_30m_confirmation(self, tf: TFData, bias: str) -> dict:
+    def check_30m_confirmation(self, tf: TFData, bias: str, instrument: str = "", label: str = "30m") -> dict:
         """
-        30m confirmation: candle must be respecting a DIRECTIONALLY APPROPRIATE level.
-        For LONG: low near support-side levels (lower BB, middle BB, EMA 9, VWAP) + bullish close.
-        For SHORT: high near resistance-side levels (upper BB, middle BB, EMA 9, VWAP) + bearish close.
+        Confirmation (used for the 1H and the 30m): the last completed candle must be
+        respecting a DIRECTIONALLY APPROPRIATE level and close in the bias direction.
+        LONG : candle low within tolerance of lower BB / middle BB / EMA 9 / VWAP, bullish close.
+        SHORT: candle high within tolerance of upper BB / middle BB / EMA 9 / VWAP, bearish close.
+        Tolerance is per instrument (confirm_proximity_pips), falling back to the strategy value.
         """
-        result = {"confirmed": False, "details": {}, "status": "NO DATA"}
+        result = {"confirmed": False, "details": {}, "status": "NO DATA", "label": label}
         if not tf.valid() or len(tf.closes) < 2:
             return result
 
         price = tf.price
-        prev_close = float(tf.closes[-2])
-        is_bullish = price > prev_close
+        candle_open = float(tf.opens[-1])
+        is_bullish = price > candle_open          # the candle's own body, not vs. previous close
         candle_low = float(tf.lows[-1])
         candle_high = float(tf.highs[-1])
-        proximity = self.config.strategy.confirmation_proximity_pips
+        icfg = self.config.instruments.get(instrument) if instrument else None
+        proximity = (icfg.confirm_proximity_pips if icfg and icfg.confirm_proximity_pips > 0
+                     else self.config.strategy.confirmation_proximity_pips)
 
         # Build reference levels with their directional role
         ref_levels = {}
@@ -822,19 +843,8 @@ class TradeManager:
             # Resolve instrument IDs (and say why when one isn't available)
             all_instruments: pd.DataFrame = self.tl.get_all_instruments()
             names_at_broker = set(all_instruments["name"].astype(str)) if not all_instruments.empty else set()
-            for name, icfg in self.config.instruments.items():
-                try:
-                    iid = self.tl.get_instrument_id_from_symbol_name(name)
-                    self.instrument_ids[name] = iid
-                    self.unresolved_instruments.pop(name, None)
-                    logger.info(f"Resolved {name} → ID {iid}")
-                    self._calibrate_pip_value(name, iid, icfg)
-                except Exception as e:
-                    similar = [n for n in names_at_broker if name[:3].upper() in n.upper()][:5]
-                    hint = f" — similar symbols at this broker: {', '.join(similar)}" if similar else ""
-                    reason = f"not offered by this broker/account{hint}"
-                    self.unresolved_instruments[name] = reason
-                    logger.warning(f"Could not resolve {name}: {reason}")
+            for name in self.config.instruments:
+                self.resolve_instrument(name, names_at_broker)
 
             # Sync existing positions from broker
             self._sync_positions()
@@ -850,6 +860,33 @@ class TradeManager:
             self.connected = False
             return False
 
+    def resolve_instrument(self, name: str, names_at_broker: set | None = None) -> bool:
+        """Map a strategy instrument to its broker symbol (broker_symbol or the name itself)."""
+        icfg = self.config.instruments[name]
+        sym = icfg.broker_symbol or name
+        try:
+            iid = self.tl.get_instrument_id_from_symbol_name(sym)
+            self.instrument_ids[name] = iid
+            self.unresolved_instruments.pop(name, None)
+            self._candle_cache = {k: v for k, v in self._candle_cache.items() if k[0] != name}
+            logger.info(f"Resolved {name} → {sym} (ID {iid})")
+            self._calibrate_pip_value(name, iid, icfg)
+            return True
+        except Exception:
+            if names_at_broker is None:
+                try:
+                    df = self.tl.get_all_instruments()
+                    names_at_broker = set(df["name"].astype(str)) if df is not None and not df.empty else set()
+                except Exception:
+                    names_at_broker = set()
+            similar = [n for n in names_at_broker if sym[:3].upper() in n.upper()][:5]
+            hint = f" — similar symbols at this broker: {', '.join(similar)}" if similar else ""
+            reason = f"'{sym}' not offered by this broker/account{hint}"
+            self.unresolved_instruments[name] = reason
+            self.instrument_ids.pop(name, None)
+            logger.warning(f"Could not resolve {name}: {reason}")
+            return False
+
     def _calibrate_pip_value(self, name: str, iid: int, icfg: InstrumentConfig) -> None:
         """
         Pull the broker's instrument details and, when they expose tick size/cost,
@@ -863,10 +900,24 @@ class TradeManager:
                            f"using manual pip_value_per_lot={icfg.pip_value_per_lot}")
             return
 
-        keys = ("lotSize", "minLotSize", "lotStep", "tickSize", "tickCost", "contractSize",
-                "quoteCurrency", "baseCurrency", "leverage")
+        keys = ("lotSize", "minLotSize", "lotStep", "maxLotSize", "tickSize", "tickCost", "contractSize",
+                "quoteCurrency", "baseCurrency", "leverage", "marginRate")
         spec = {k: d.get(k) for k in keys if d.get(k) is not None}
+        spec["broker_symbol"] = icfg.broker_symbol or name
         self.instrument_specs[name] = spec
+        # Snap the configured lot to the broker's min/step so orders aren't rejected
+        try:
+            min_lot = float(d.get("minLotSize") or 0); step = float(d.get("lotStep") or 0)
+            if min_lot > 0 and icfg.lot_size < min_lot:
+                logger.warning(f"{name}: lot_size {icfg.lot_size} below broker minimum {min_lot} — raised to minimum")
+                icfg.lot_size = min_lot
+            if step > 0:
+                snapped = round(round(icfg.lot_size / step) * step, 6)
+                if abs(snapped - icfg.lot_size) > 1e-9:
+                    logger.warning(f"{name}: lot_size {icfg.lot_size} not a multiple of lotStep {step} — snapped to {snapped}")
+                    icfg.lot_size = snapped
+        except Exception:
+            pass
         logger.info(f"{name} broker spec: {spec}")
 
         if not icfg.pip_value_auto:
@@ -999,6 +1050,127 @@ class TradeManager:
         """Check if we already have an open trade on this instrument."""
         return any(t.instrument == instrument for t in self.active_trades)
 
+    # ── Affordability / contract discovery ──────────────────────────────────
+    @staticmethod
+    def _contract_size(spec: dict) -> float:
+        for k in ("lotSize", "contractSize"):
+            try:
+                v = float(spec.get(k) or 0)
+                if v > 0:
+                    return v
+            except Exception:
+                pass
+        return 1.0
+
+    def estimate_margin(self, name: str, lots: float, price: float) -> dict:
+        """
+        Estimated margin to open `lots` at `price`:  notional / leverage  (or notional × marginRate).
+        Returns {margin, notional, leverage, contract_size, known}; known=False when the broker
+        exposes neither leverage nor marginRate (then we fall back to 1:100 and say so).
+        """
+        spec = self.instrument_specs.get(name, {})
+        cs = self._contract_size(spec)
+        notional = price * lots * cs
+        lev = 0.0; known = True
+        try:
+            lev = float(spec.get("leverage") or 0)
+        except Exception:
+            lev = 0.0
+        mr = None
+        try:
+            mr = float(spec.get("marginRate")) if spec.get("marginRate") is not None else None
+        except Exception:
+            mr = None
+        if lev > 0:
+            margin = notional / lev
+        elif mr and mr > 0:
+            margin = notional * (mr if mr < 1 else mr / 100.0)
+            lev = 1 / (mr if mr < 1 else mr / 100.0)
+        else:
+            known = False; lev = 100.0; margin = notional / lev
+        return {"margin": round(margin, 2), "notional": round(notional, 2), "leverage": lev,
+                "contract_size": cs, "known": known}
+
+    def affordability(self, name: str, lots: float, price: float) -> dict:
+        """Can the account carry this position? Compares estimated margin with availableFunds."""
+        bal = self.get_account_state()
+        funds = float(bal.get("free_margin") or bal.get("balance") or 0)
+        est = self.estimate_margin(name, lots, price)
+        cap_pct = self.config.max_margin_pct_of_funds
+        allowed = funds * cap_pct / 100.0
+        ok = est["margin"] <= allowed and funds > 0
+        spec = self.instrument_specs.get(name, {})
+        min_lot = float(spec.get("minLotSize") or 0) or None
+        out = {"ok": ok, "funds": round(funds, 2), "margin": est["margin"], "margin_pct": round(est["margin"] / funds * 100, 1) if funds else None,
+               "cap_pct": cap_pct, "leverage": est["leverage"], "contract_size": est["contract_size"],
+               "leverage_known": est["known"], "min_lot": min_lot, "lots": lots,
+               "symbol": spec.get("broker_symbol", name)}
+        if not ok:
+            # Largest lot that would fit (snapped down to lotStep), so the UI can suggest it
+            step = float(spec.get("lotStep") or 0.01)
+            per_lot = est["margin"] / lots if lots else 0
+            fit = (allowed / per_lot) if per_lot else 0
+            fit = max(0.0, (int(fit / step) * step) if step else fit)
+            out["max_affordable_lots"] = round(fit, 4)
+            out["reason"] = (f"{lots} lots of {out['symbol']} needs ≈${est['margin']:,.0f} margin "
+                             f"({out['margin_pct']}% of ${funds:,.0f} available; cap {cap_pct:g}%)")
+            if min_lot and fit < min_lot:
+                out["reason"] += f" — even the minimum {min_lot} lot doesn't fit; use a mini contract"
+        return out
+
+    def search_instruments(self, query: str, price_hint: float = 0.0, limit: int = 12) -> list:
+        """
+        Find broker instruments whose name/description contains `query` (e.g. "NAS", "US30"),
+        with contract size, min lot and estimated margin for the minimum lot — so the user can
+        pick the mini/micro contract their balance can carry.
+        """
+        if not self.tl:
+            return []
+        df = self.tl.get_all_instruments()
+        if df is None or df.empty:
+            return []
+        q = query.upper()
+        m = df[df["name"].astype(str).str.upper().str.contains(q, regex=False) |
+               df["description"].astype(str).str.upper().str.contains(q, regex=False)]
+        bal = self.get_account_state()
+        funds = float(bal.get("free_margin") or bal.get("balance") or 0)
+        out = []
+        for _, row in m.head(limit).iterrows():
+            iid = int(row["tradableInstrumentId"])
+            item = {"name": str(row["name"]), "description": str(row.get("description", "")),
+                    "type": str(row.get("type", "")), "id": iid}
+            try:
+                d = self.tl.get_instrument_details(iid) or {}
+                spec = {k: d.get(k) for k in ("lotSize", "minLotSize", "lotStep", "tickSize", "tickCost",
+                                              "contractSize", "leverage", "marginRate") if d.get(k) is not None}
+                item.update(spec)
+                price = price_hint
+                if not price:
+                    try:
+                        h = self.tl.get_price_history(iid, resolution="1m", lookback_period="2H")
+                        if h is not None and len(h):
+                            price = float(h["c"].iloc[-1])
+                    except Exception:
+                        price = 0.0
+                if price:
+                    saved = self.instrument_specs.get(item["name"])
+                    self.instrument_specs[item["name"]] = {**spec, "broker_symbol": item["name"]}
+                    est = self.estimate_margin(item["name"], float(spec.get("minLotSize") or 0.01), price)
+                    if saved is None:
+                        self.instrument_specs.pop(item["name"], None)
+                    item["price"] = price
+                    item["margin_min_lot"] = est["margin"]
+                    item["leverage_known"] = est["known"]
+                    item["fits"] = funds > 0 and est["margin"] <= funds * self.config.max_margin_pct_of_funds / 100.0
+                    ts, tc = float(spec.get("tickSize") or 0), float(spec.get("tickCost") or 0)
+                    if ts > 0 and tc > 0:
+                        item["point_value_per_lot"] = round(tc / ts, 6)
+            except Exception as e:
+                item["error"] = str(e)[:80]
+            out.append(item)
+        out.sort(key=lambda x: (x.get("margin_min_lot") is None, x.get("margin_min_lot") or 0))
+        return {"funds": funds, "cap_pct": self.config.max_margin_pct_of_funds, "results": out}
+
     def get_account_state(self) -> dict:
         """Fetch account balance/equity using verified get_account_state()."""
         if not self.connected:
@@ -1007,11 +1179,25 @@ class TradeManager:
             self.tl.get_access_token()
             state = self.tl.get_account_state()
             # Column names come from config — common ones:
+            # Verified TradeLocker accountDetailsConfig columns: balance, projectedBalance,
+            # availableFunds, initialMarginReq, openNetPnL ... (older names kept as fallbacks)
+            def pick(*keys, default=0.0):
+                for k in keys:
+                    if state.get(k) is not None:
+                        try:
+                            return float(state[k])
+                        except Exception:
+                            continue
+                return default
+            balance = pick("balance", "accountBalance")
+            equity = pick("projectedBalance", "equity", default=balance)
             return {
-                "balance": float(state.get("balance", state.get("accountBalance", 0))),
-                "equity": float(state.get("equity", state.get("projectedBalance", 0))),
-                "free_margin": float(state.get("availableForTrading", state.get("freeMargin", 0))),
-                "used_margin": float(state.get("usedMargin", state.get("margin", 0))),
+                "balance": balance,
+                "equity": equity,
+                "free_margin": pick("availableFunds", "availableForTrading", "freeMargin", default=balance),
+                "used_margin": pick("initialMarginReq", "usedMargin", "margin"),
+                "open_pnl": pick("openNetPnL", "openGrossPnL"),
+                "today_pnl": pick("todayNet", "todayGross"),
                 "currency": state.get("currency", "USD"),
             }
         except Exception as e:
@@ -1262,12 +1448,14 @@ class TradeManager:
         distance in points is the same as a full-size trade."""
         icfg = self.config.instruments[instrument]
         lots = lot_size or icfg.lot_size
-        dollars = risk_dollars if risk_dollars is not None else icfg.stop_loss_dollars
-        if icfg.pip_value_per_lot <= 0:
-            logger.warning(f"pip_value_per_lot is 0 for {instrument} — using 100 point default SL")
-            return entry_price - 100 if side == "buy" else entry_price + 100
-
-        sl_points = dollars / (lots * icfg.pip_value_per_lot)
+        if icfg.stop_mode == "points":
+            sl_points = float(icfg.stop_loss_points)
+        else:
+            dollars = risk_dollars if risk_dollars is not None else icfg.stop_loss_dollars
+            if icfg.pip_value_per_lot <= 0:
+                logger.warning(f"pip_value_per_lot is 0 for {instrument} — using 100 point default SL")
+                return entry_price - 100 if side == "buy" else entry_price + 100
+            sl_points = dollars / (lots * icfg.pip_value_per_lot)
         if side == "buy":
             return round(entry_price - sl_points, 2)
         else:
@@ -1453,13 +1641,29 @@ class TradingBot:
         bias = resolved["bias"]
         size_mult = resolved["size_mult"]
 
+        # ─── 1H confirmation (the chain: 4H bias → 1H → 30m) ─────────────
+        need_1h = self.config.strategy.require_1h_confirmation
+        scan["1h_confirm"] = {"confirmed": not need_1h, "status": "not required", "details": {}}
+        if need_1h:
+            tf_1hc = self.trades.get_candles(instrument, *self.TF_MAP["1H"])
+            if tf_1hc and tf_1hc.valid():
+                if bias:
+                    scan["1h_confirm"] = self.signals.check_30m_confirmation(tf_1hc, bias, instrument, "1H")
+                else:
+                    scan["1h_confirm"] = {"confirmed": False, "status": "WAITING — no bias", "details": {}}
+            else:
+                scan["1h_confirm"] = {"confirmed": False, "status": "NO DATA", "details": {}}
+        h1_ok = scan["1h_confirm"]["confirmed"]
+
         # ─── 30m (always fetch) ──────────────────────────────────────────
         tf_30m = self.trades.get_candles(instrument, *self.TF_MAP["30m"])
         if tf_30m and tf_30m.valid():
-            if bias:
-                m30 = self.signals.check_30m_confirmation(tf_30m, bias)
+            if bias and h1_ok:
+                m30 = self.signals.check_30m_confirmation(tf_30m, bias, instrument, "30m")
+            elif bias:
+                m30 = {"confirmed": False, "status": "WAITING — 1H not confirmed", "details": {}}
             else:
-                m30 = {"confirmed": False, "status": "WAITING — no 4H bias", "details": {}}
+                m30 = {"confirmed": False, "status": "WAITING — no bias", "details": {}}
             scan["30m"] = m30
         else:
             scan["30m"] = {"confirmed": False, "status": "NO DATA", "details": {}}
@@ -1511,8 +1715,10 @@ class TradingBot:
             scan["overall"] = "TRIGGER — watching 1m"
         elif scan["30m"].get("confirmed"):
             scan["overall"] = "CONFIRMED — watching 5m"
+        elif bias and scan["1h_confirm"].get("confirmed"):
+            scan["overall"] = f"BIAS {bias} — 1H ok, watching 30m"
         elif bias:
-            scan["overall"] = f"BIAS {bias} — watching 30m"
+            scan["overall"] = f"BIAS {bias} — watching 1H"
         elif resolved.get("tier") == "CONFLICT":
             scan["overall"] = "CONFLICT — 4H vs 1H"
         else:
@@ -1530,6 +1736,7 @@ class TradingBot:
                 return
             sl = self.trades.calculate_stop_loss(instrument, side, entry_price, lot_size=lot,
                                                  risk_dollars=icfg.stop_loss_dollars * size_mult)
+            scan["risk_dollars"] = round(abs(entry_price - sl) * lot * icfg.pip_value_per_lot, 2)
             tp1 = float(tf_30m.bb_middle[-1]) if not np.isnan(tf_30m.bb_middle[-1]) else entry_price
 
             if side == "buy":
@@ -1568,11 +1775,21 @@ class TradingBot:
                 logger.warning(f"{instrument}: {scan['note']}")
                 self.scan_results[instrument] = scan
                 return
-            # Require a sensible reward so the $ stop isn't bigger than the win
+            # Require a sensible reward relative to the stop
             reward = abs(tp2 - entry_price)
-            if risk > 0 and reward < risk * 0.5:
-                scan["note"] = (f"Reward {reward:.1f}p < 0.5× risk {risk:.1f}p to TP2 — skipped")
+            mrr = self.config.strategy.min_reward_risk
+            if risk > 0 and mrr > 0 and reward < risk * mrr:
+                scan["note"] = (f"Reward {reward:.1f}p < {mrr:g}× risk {risk:.1f}p to TP2 — skipped")
                 logger.info(f"{instrument}: {scan['note']}")
+                self.scan_results[instrument] = scan
+                return
+
+            # Can the account actually carry this position?
+            aff = self.trades.affordability(instrument, lot, entry_price)
+            scan["affordability"] = aff
+            if not aff["ok"]:
+                scan["note"] = "Balance check failed: " + aff.get("reason", "insufficient funds") + ". Skipped."
+                logger.warning(f"{instrument}: {scan['note']}")
                 self.scan_results[instrument] = scan
                 return
 

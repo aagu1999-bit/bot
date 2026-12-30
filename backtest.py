@@ -205,7 +205,7 @@ class Backtester:
             d5 = fetch_history(self.tm, inst, "5m", p.days + 2, self._prog)
             d30 = fetch_history(self.tm, inst, "30m", p.days + 10, self._prog)
             d4 = fetch_history(self.tm, inst, "4H", p.days + 60, self._prog)
-            d1h = fetch_history(self.tm, inst, "1H", p.days + 20, self._prog) if strategy.bias_mode in ("1h", "tiered") else None
+            d1h = fetch_history(self.tm, inst, "1H", p.days + 20, self._prog) if (strategy.bias_mode in ("1h", "tiered") or strategy.require_1h_confirmation) else None
             if len(d1) < 500 or len(d5) < 100 or len(d30) < 50 or len(d4) < 30:
                 notes.append(f"{inst}: not enough history returned "
                              f"(1m={len(d1)}, 5m={len(d5)}, 30m={len(d30)}, 4H={len(d4)}) — skipped")
@@ -343,7 +343,7 @@ class Backtester:
                 tf4.closes = np.append(tf4.closes[:-1], f1.closes[i])
                 h4 = self.signals.check_4h_bias(tf4, inst)
                 h1 = None
-                if f1h is not None:
+                if f1h is not None and s.bias_mode in ("1h", "tiered"):
                     i1h = int(np.searchsorted(t1h, ts - RES_1H, side="right")) - 1
                     if i1h >= 25:
                         tf1h = slice_tf(f1h, i1h, 60)
@@ -353,8 +353,12 @@ class Backtester:
                 bias = resolved["bias"]
                 size_mult = resolved["size_mult"]
                 tier = resolved.get("tier")
-                if bias:
-                    m30 = self.signals.check_30m_confirmation(slice_tf(f30, i30, 60), bias)
+                h1_ok = True
+                if bias and s.require_1h_confirmation and f1h is not None:
+                    i1h = int(np.searchsorted(t1h, ts - RES_1H, side="right")) - 1
+                    h1_ok = i1h >= 25 and self.signals.check_30m_confirmation(slice_tf(f1h, i1h, 60), bias, inst, "1H")["confirmed"]
+                if bias and h1_ok:
+                    m30 = self.signals.check_30m_confirmation(slice_tf(f30, i30, 60), bias, inst, "30m")
                     if m30["confirmed"]:
                         m5 = self.signals.check_5m_trigger(slice_tf(f5, i5, w + 2), bias)
                         if m5["triggered"]:
@@ -381,7 +385,7 @@ class Backtester:
             lot = round(icfg.lot_size * size_mult, 6)
             if lot < 0.001:
                 pending = None; continue
-            sl_pts = (icfg.stop_loss_dollars * size_mult) / (lot * pip)
+            sl_pts = float(icfg.stop_loss_points) if icfg.stop_mode == "points" else (icfg.stop_loss_dollars * size_mult) / (lot * pip)
             sl = entry - sl_pts if side == "buy" else entry + sl_pts
             if side == "buy":
                 tp2 = min(tp2_bb, tp2_v) if tp2_v > entry else tp2_bb
@@ -395,7 +399,7 @@ class Backtester:
             cap = self.config.max_stop_pct_of_price
             if cap > 0 and sl_pts > entry * cap / 100:
                 pending = None; continue
-            if abs(tp2 - entry) < sl_pts * 0.5:
+            if s.min_reward_risk > 0 and abs(tp2 - entry) < sl_pts * s.min_reward_risk:
                 pending = None; continue
 
             open_trade = SimTrade(instrument=inst, side=side,

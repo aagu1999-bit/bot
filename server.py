@@ -22,7 +22,7 @@ from bot_engine import (
     load_key_levels, save_key_levels,
 )
 
-APP_BUILD = "2.3.0"
+APP_BUILD = "2.4.0"
 
 app = Flask(__name__, static_folder="static")
 app.json.sort_keys = False   # keep instrument order as configured
@@ -207,6 +207,10 @@ def save_config():
                 "pip_value_per_lot": icfg.pip_value_per_lot,
                 "pip_value_auto": icfg.pip_value_auto,
                 "trades_weekends": icfg.trades_weekends,
+                "confirm_proximity_pips": icfg.confirm_proximity_pips,
+                "broker_symbol": icfg.broker_symbol,
+                "stop_mode": icfg.stop_mode,
+                "stop_loss_points": icfg.stop_loss_points,
             }
             for name, icfg in bot_config.instruments.items()
         },
@@ -356,9 +360,15 @@ def get_config():
                 "pip_value_per_lot": icfg.pip_value_per_lot,
                 "pip_value_auto": icfg.pip_value_auto,
                 "trades_weekends": icfg.trades_weekends,
+                "confirm_proximity_pips": icfg.confirm_proximity_pips,
+                "broker_symbol": icfg.broker_symbol,
+                "stop_mode": icfg.stop_mode,
+                "stop_loss_points": icfg.stop_loss_points,
             }
             for name, icfg in bot_config.instruments.items()
         },
+        "max_margin_pct_of_funds": bot_config.max_margin_pct_of_funds,
+        "specs": bot.trades.instrument_specs if bot else {},
     })
 
 
@@ -376,6 +386,11 @@ def update_config():
         bot_config.scan_interval_seconds = max(10, int(data["scan_interval_seconds"]))
     if "max_daily_loss_dollars" in data:
         bot_config.max_daily_loss_dollars = max(0.0, float(data["max_daily_loss_dollars"]))
+    if "max_margin_pct_of_funds" in data:
+        try:
+            bot_config.max_margin_pct_of_funds = max(5.0, min(100.0, float(data["max_margin_pct_of_funds"])))
+        except Exception:
+            pass
     if "max_stop_pct_of_price" in data:
         bot_config.max_stop_pct_of_price = max(0.0, float(data["max_stop_pct_of_price"]))
     if "strategy" in data:
@@ -383,9 +398,11 @@ def update_config():
             if hasattr(bot_config.strategy, k):
                 cur = getattr(bot_config.strategy, k)
                 setattr(bot_config.strategy, k, type(cur)(v))
+    resolve_again = []
     if "instruments" in data:
         for name, vals in data["instruments"].items():
             if name in bot_config.instruments:
+                before = bot_config.instruments[name].broker_symbol
                 for k, v in vals.items():
                     if hasattr(bot_config.instruments[name], k):
                         cur = getattr(bot_config.instruments[name], k)
@@ -393,7 +410,17 @@ def update_config():
                             v = bool(v)
                         elif isinstance(cur, (int, float)):
                             v = float(v)
+                        elif isinstance(cur, str):
+                            v = str(v or "").strip()
                         setattr(bot_config.instruments[name], k, v)
+                if bot_config.instruments[name].broker_symbol != before:
+                    resolve_again.append(name)
+    save_config()
+    resolved = {}
+    if resolve_again and bot and bot.trades.tl:
+        for name in resolve_again:
+            resolved[name] = bot.trades.resolve_instrument(name)
+    return jsonify({"status": "updated", "resolved": resolved})
     save_config()
     return jsonify({"status": "updated"})
 
@@ -592,6 +619,39 @@ def delete_credentials():
 
 
 # ─── ROUTES: CHART + LEVEL SUGGESTIONS ───────────────────────────────────────
+
+@app.route("/api/instruments/search")
+@protected
+def api_instruments_search():
+    q = (request.args.get("q") or "").strip()
+    if not bot or not bot.trades.tl:
+        return jsonify({"error": "Connect to TradeLocker first"}), 400
+    if len(q) < 2:
+        return jsonify({"error": "type at least 2 characters"}), 400
+    try:
+        return jsonify(bot.trades.search_instruments(q))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/instruments/<instrument>/affordability")
+@protected
+def api_affordability(instrument):
+    if not bot or not bot.trades.tl:
+        return jsonify({"error": "Connect to TradeLocker first"}), 400
+    icfg = bot_config.instruments.get(instrument)
+    if not icfg:
+        return jsonify({"error": "unknown instrument"}), 404
+    try:
+        lots = float(request.args.get("lots") or icfg.lot_size)
+        tf = bot.trades.get_candles(instrument, "1m", "2H")
+        price = float(tf.closes[-1]) if tf and tf.valid() else 0.0
+        if not price:
+            return jsonify({"error": "no price yet"}), 400
+        return jsonify(bot.trades.affordability(instrument, lots, price))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
 
 @app.route("/api/chart/<instrument>/<resolution>")
 @protected
