@@ -22,7 +22,7 @@ from bot_engine import (
     load_key_levels, save_key_levels,
 )
 
-APP_BUILD = "2.4.2"
+APP_BUILD = "2.4.3"
 
 app = Flask(__name__, static_folder="static")
 app.json.sort_keys = False   # keep instrument order as configured

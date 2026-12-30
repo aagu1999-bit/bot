@@ -194,6 +194,7 @@ class Backtester:
 
     # ── core ─────────────────────────────────────────────────────────────────
     def run(self, p: BacktestParams) -> dict:
+        self.funnel: dict = {}
         strategy = self.config.strategy
         saved_mode = strategy.bias_mode
         if p.bias_mode in ("4h", "1h", "tiered"):
@@ -253,8 +254,38 @@ class Backtester:
         return {
             "params": asdict(p), "summary": summary, "per_instrument": per_instrument,
             "equity_curve": curve, "trades": [asdict(t) for t in all_trades][-500:],
-            "notes": notes, "finished": datetime.now(timezone.utc).isoformat(),
+            "notes": notes, "funnel": self.funnel, "diagnosis": self._diagnose(),
+            "finished": datetime.now(timezone.utc).isoformat(),
         }
+
+    def _diagnose(self) -> list[str]:
+        """Plain-English reasons when the funnel narrows to nothing."""
+        out = []
+        for inst, F in self.funnel.items():
+            cap = self.config.max_stop_pct_of_price
+            ex = F.get("sl_points_example")
+            if F["entered"] == 0:
+                if F["skip_stop_cap"] > 0 and ex:
+                    out.append(f"{inst}: {F['skip_stop_cap']} valid signal(s) were SKIPPED because the stop was too wide — "
+                               f"{ex['points']:,} points ({ex['pct_of_price']}% of price) at {ex['lots']} lots, cap is {cap}%. "
+                               f"Fix in Settings: raise lot size, lower the $ stop, or switch stop sizing to 'Fixed points'.")
+                elif F["skip_reward_risk"] > 0:
+                    out.append(f"{inst}: {F['skip_reward_risk']} signal(s) skipped because TP2 was closer than "
+                               f"{self.config.strategy.min_reward_risk:g}× the stop distance — the stop is too wide for the targets.")
+                elif F["bias"] == 0:
+                    out.append(f"{inst}: the bias stage never fired — price was never within {self.config.instruments[inst].key_level_proximity_pips:g} pts "
+                               f"of a key level or {self.config.instruments[inst].bb_extension_pips:g} pts beyond the 4H band. Check your key levels / proximity.")
+                elif F["1h_confirmed"] == 0:
+                    out.append(f"{inst}: bias fired {F['bias']}× but the 1H confirmation never passed. Try a larger 1H/30m tolerance for {inst}, or turn 1H confirmation off to compare.")
+                elif F["30m_confirmed"] == 0:
+                    out.append(f"{inst}: 1H passed {F['1h_confirmed']}× but the 30m confirmation never did — widen the 30m tolerance for {inst}.")
+                elif F["5m_triggered"] == 0:
+                    out.append(f"{inst}: 30m confirmed {F['30m_confirmed']}× but no 5m breakout of a {self.config.strategy.consolidation_window}-candle range followed.")
+                elif F["1m_confirmed"] == 0:
+                    out.append(f"{inst}: {F['5m_triggered']} breakout(s) armed but no 1m close beyond the breakout level within the window.")
+                elif F["skip_target_behind"] > 0:
+                    out.append(f"{inst}: {F['skip_target_behind']} signal(s) skipped because TP2 was behind the entry price (band already crossed).")
+        return out
 
     def _simulate(self, inst, icfg, spread, p, f1, f5, f30, f4, t1, t5, t30, t4, f1h=None) -> list[SimTrade]:
         t1h = f1h.timestamps if f1h is not None else None
@@ -270,6 +301,11 @@ class Backtester:
         n = len(t1)
         last_scan_5m_idx = -1
         pending = None  # (side, breakout_level, tp1, tp2) armed from the 5m trigger
+        F = self.funnel.setdefault(inst, {"5m_bars_in_session": 0, "bias": 0, "1h_confirmed": 0, "30m_confirmed": 0,
+                                           "5m_triggered": 0, "1m_confirmed": 0, "entered": 0,
+                                           "skip_stop_cap": 0, "skip_reward_risk": 0, "skip_target_behind": 0,
+                                           "skip_daily_cap": 0, "skip_lot": 0, "bias_conflict": 0,
+                                           "sl_points_example": None})
 
         for i in range(60, n - 1):
             ts = t1[i]
@@ -323,6 +359,7 @@ class Backtester:
 
             # ── gates ──────────────────────────────────────────────────────
             if halted or day_count >= self.config.max_trades_per_day:
+                F["skip_daily_cap"] += 1
                 continue
             hour = dt.hour
             st, en = self.config.session_start_hour_et, self.config.session_end_hour_et
@@ -345,6 +382,7 @@ class Backtester:
             if i5 != last_scan_5m_idx:
                 last_scan_5m_idx = i5
                 pending = None
+                F["5m_bars_in_session"] += 1
                 tf4 = slice_tf(f4, i4, 60)
                 # live bot's 4H bias uses the current price → substitute this 1m close
                 tf4.closes = np.append(tf4.closes[:-1], f1.closes[i])
@@ -360,15 +398,22 @@ class Backtester:
                 bias = resolved["bias"]
                 size_mult = resolved["size_mult"]
                 tier = resolved.get("tier")
+                if tier == "CONFLICT":
+                    F["bias_conflict"] += 1
+                if bias:
+                    F["bias"] += 1
                 h1_ok = True
                 if bias and s.require_1h_confirmation and f1h is not None:
                     i1h = int(np.searchsorted(t1h, ts - RES_1H, side="right")) - 1
                     h1_ok = i1h >= 25 and self.signals.check_30m_confirmation(slice_tf(f1h, i1h, 60), bias, inst, "1H")["confirmed"]
                 if bias and h1_ok:
+                    F["1h_confirmed"] += 1
                     m30 = self.signals.check_30m_confirmation(slice_tf(f30, i30, 60), bias, inst, "30m")
                     if m30["confirmed"]:
+                        F["30m_confirmed"] += 1
                         m5 = self.signals.check_5m_trigger(slice_tf(f5, i5, w + 2), bias)
                         if m5["triggered"]:
+                            F["5m_triggered"] += 1
                             tf30 = slice_tf(f30, i30, 60)
                             tp1 = float(tf30.bb_middle[-1])
                             if bias == "LONG":
@@ -384,6 +429,7 @@ class Backtester:
             m1 = self.signals.check_1m_entry(slice_tf(f1, i, 3), bias, lvl)
             if not m1["confirmed"]:
                 continue
+            F["1m_confirmed"] += 1
 
             # ── enter at next 1m open (+ half spread) ─────────────────────
             side = "buy" if bias == "LONG" else "sell"
@@ -391,8 +437,11 @@ class Backtester:
             entry = raw_open + spread / 2 if side == "buy" else raw_open - spread / 2
             lot = round(icfg.lot_size * size_mult, 6)
             if lot < 0.001:
-                pending = None; continue
+                F["skip_lot"] += 1; pending = None; continue
             sl_pts = float(icfg.stop_loss_points) if icfg.stop_mode == "points" else (icfg.stop_loss_dollars * size_mult) / (lot * pip)
+            if F["sl_points_example"] is None:
+                F["sl_points_example"] = {"points": round(sl_pts, 1), "pct_of_price": round(sl_pts / entry * 100, 2),
+                                          "lots": lot, "pip_value_per_lot": pip, "mode": icfg.stop_mode}
             sl = entry - sl_pts if side == "buy" else entry + sl_pts
             if side == "buy":
                 tp2 = min(tp2_bb, tp2_v) if tp2_v > entry else tp2_bb
@@ -400,14 +449,15 @@ class Backtester:
                 tp2 = max(tp2_bb, tp2_v) if tp2_v < entry else tp2_bb
             fav = (lambda x: x > entry) if side == "buy" else (lambda x: x < entry)
             if not fav(tp2):
-                pending = None; continue
+                F["skip_target_behind"] += 1; pending = None; continue
             if not fav(tp1):
                 tp1 = 0.0
             cap = self.config.max_stop_pct_of_price
             if cap > 0 and sl_pts > entry * cap / 100:
-                pending = None; continue
+                F["skip_stop_cap"] += 1; pending = None; continue
             if s.min_reward_risk > 0 and abs(tp2 - entry) < sl_pts * s.min_reward_risk:
-                pending = None; continue
+                F["skip_reward_risk"] += 1; pending = None; continue
+            F["entered"] += 1
 
             open_trade = SimTrade(instrument=inst, side=side,
                                   entry_time=datetime.fromtimestamp(t1[i + 1] / 1000, tz=timezone.utc).astimezone(ET).isoformat(),
