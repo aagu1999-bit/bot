@@ -69,3 +69,31 @@ bot.log            Rolling log   (local, git-ignored)
 - One open position per instrument at a time. On startup the bot reconciles its saved state
   against the broker's open positions.
 - Replit's free tier may sleep the Repl; use Always-On / a deployment for 24×5 operation.
+
+## How the settings relate to each other (v2.5)
+
+The chain, and which setting controls each link:
+
+```
+4H (or 1H / both)  bias      ← key_level_proximity, bb_extension  (per instrument, points)
+      ↓
+1H confirmation              ← confirm_proximity (per instrument), require_1h_confirmation
+      ↓                        (skipped automatically when the bias timeframe is 1H)
+30m confirmation             ← same tolerance
+      ↓
+5m breakout                  ← consolidation_window
+      ↓
+1m close beyond breakout
+      ↓
+SIZE   lot_size × tier multiplier → rounded to broker lot step, never below broker min lot
+STOP   stop_mode = dollars: points = $ ÷ (lots × $/point)   |  points: $ = points × lots × $/point
+GATES  stop ≤ max_stop_pct_of_price · reward ≥ min_reward_risk × stop · margin ≤ max_margin_pct_of_funds
+       · trades_today < max_trades_per_day · day loss < max_daily_loss · in session · market open
+TARGETS TP1 = 30m middle band (close tp1_partial_fraction; if the split is below min lot → stop to breakeven)
+        TP2 = 30m opposite band or VWAP, whichever is nearer and in front of price
+```
+
+Rules of thumb the Settings page now shows live:
+* every "points" field is also shown as **% of price** so NAS100 / US30 / SPX500 can be compared;
+* the stop is shown in points, % of price and **% of balance**; the daily loss limit as % of balance;
+* an affordability line per instrument (margin for the configured lot vs available funds).

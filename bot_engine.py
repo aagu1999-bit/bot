@@ -147,6 +147,11 @@ class InstrumentConfig:
     # the only workable mode for a small account on a mini contract at the broker's minimum lot.
     stop_mode: str = "dollars"
     stop_loss_points: float = 150.0
+    # Scan/trade this instrument at all. Off = not scanned, not backtested, hidden from the scanner.
+    enabled: bool = True
+    # Broker contract limits, learned on connect (also used by the backtest and tier sizing)
+    min_lot: float = 0.0
+    lot_step: float = 0.0
 
 
 @dataclass
@@ -909,6 +914,10 @@ class TradeManager:
         # Snap the configured lot to the broker's min/step so orders aren't rejected
         try:
             min_lot = float(d.get("minLotSize") or 0); step = float(d.get("lotStep") or 0)
+            if min_lot > 0:
+                icfg.min_lot = min_lot
+            if step > 0:
+                icfg.lot_step = step
             if min_lot > 0 and icfg.lot_size < min_lot:
                 logger.warning(f"{name}: lot_size {icfg.lot_size} below broker minimum {min_lot} — raised to minimum")
                 icfg.lot_size = min_lot
@@ -1050,6 +1059,16 @@ class TradeManager:
     def has_open_position(self, instrument: str) -> bool:
         """Check if we already have an open trade on this instrument."""
         return any(t.instrument == instrument for t in self.active_trades)
+
+    @staticmethod
+    def snap_lot(icfg: "InstrumentConfig", lots: float) -> float:
+        """Round a lot size to the broker's lot step and never below its minimum."""
+        step = icfg.lot_step or 0.0
+        if step > 0:
+            lots = round(round(lots / step) * step, 6)
+        if icfg.min_lot > 0 and lots < icfg.min_lot:
+            lots = icfg.min_lot
+        return max(lots, 0.0)
 
     # ── Affordability / contract discovery ──────────────────────────────────
     @staticmethod
@@ -1382,11 +1401,26 @@ class TradeManager:
                            else self.tl.get_latest_asking_price(iid))
                     reached = (mkt >= trade.tp1) if trade.side == "buy" else (mkt <= trade.tp1)
                     if reached:
+                        icfg_t = self.config.instruments[trade.instrument]
                         close_qty = round(current_qty * frac, 6)
-                        min_lot = self.config.instruments[trade.instrument].lot_size
-                        if close_qty < min_lot:
-                            logger.info(f"TP1 reached on {trade.instrument} but half-size {close_qty} "
-                                        f"< min lot {min_lot} — letting full position ride to TP2")
+                        step = icfg_t.lot_step or 0.0
+                        if step > 0:
+                            close_qty = round(int(close_qty / step) * step, 6)   # floor to step
+                        min_lot = icfg_t.min_lot or 0.0
+                        remainder = round(current_qty - close_qty, 6)
+                        if close_qty <= 0 or (min_lot and (close_qty < min_lot or remainder < min_lot)):
+                            # Can't split this position at the broker. Protect the trade instead:
+                            # stop to breakeven so TP1 still "banks" something — no loss from here.
+                            try:
+                                ok = self.tl.modify_position(int(trade.position_id),
+                                                             {"stopLoss": float(trade.entry_price), "stopLossType": "absolute"})
+                            except Exception as e:
+                                ok = False
+                                logger.warning(f"breakeven move failed on {trade.instrument}: {e}")
+                            logger.info(f"TP1 reached on {trade.instrument} but position ({current_qty}) can't be split "
+                                        f"at min lot {min_lot or '?'} — {'stop moved to breakeven' if ok else 'riding to TP2'}")
+                            if ok:
+                                trade.stop_loss = float(trade.entry_price)
                             trade.tp1_hit = True
                         else:
                             ok = self.tl.close_position(position_id=int(trade.position_id),
@@ -1512,7 +1546,12 @@ class TradingBot:
         """Drop cached candles and stale scan output for `instruments` (all if None) and
         wake the loop so the scanner reflects new settings within a second or two."""
         names = list(instruments or self.config.instruments.keys())
+        for n, c in self.config.instruments.items():
+            if not c.enabled:
+                self.scan_results.pop(n, None)
         for n in names:
+            if not self.config.instruments[n].enabled:
+                continue
             self.trades._candle_cache = {k: v for k, v in self.trades._candle_cache.items() if k[0] != n}
             if n in self.scan_results:
                 self.scan_results[n]["overall"] = "RESCANNING…"
@@ -1560,12 +1599,15 @@ class TradingBot:
 
                 # Scan for new entries
                 if not halted and self.trades.trades_today_count < self.config.max_trades_per_day:
-                    for instrument in self.config.instruments:
+                    for instrument, icfg_i in self.config.instruments.items():
+                        if not icfg_i.enabled:
+                            self.scan_results.pop(instrument, None)
+                            continue
                         self._scan_instrument(instrument)
                 else:
                     # Keep the dashboard honest about why nothing is being scanned
                     why = self.trades.halted_reason or "Max trades for today reached"
-                    for instrument in self.config.instruments:
+                    for instrument in [k for k, v in self.config.instruments.items() if v.enabled]:
                         self.scan_results[instrument] = {
                             "instrument": instrument,
                             "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -1658,8 +1700,10 @@ class TradingBot:
         size_mult = resolved["size_mult"]
 
         # ─── 1H confirmation (the chain: 4H bias → 1H → 30m) ─────────────
-        need_1h = self.config.strategy.require_1h_confirmation
-        scan["1h_confirm"] = {"confirmed": not need_1h, "status": "not required", "details": {}}
+        need_1h = self.config.strategy.require_1h_confirmation and self.config.strategy.bias_mode != "1h"
+        scan["1h_confirm"] = {"confirmed": not need_1h,
+                              "status": "not required" if self.config.strategy.bias_mode != "1h" else "not required (1H is the bias timeframe)",
+                              "details": {}}
         if need_1h:
             tf_1hc = self.trades.get_candles(instrument, *self.TF_MAP["1H"])
             if tf_1hc and tf_1hc.valid():
@@ -1745,11 +1789,14 @@ class TradingBot:
             side = "buy" if bias == "LONG" else "sell"
             entry_price = float(tf_1m.closes[-1])
 
-            lot = round(icfg.lot_size * size_mult, 6)
-            if lot < 0.001:
-                scan["note"] = f"Tier size ×{size_mult:g} gives {lot} lots — below minimum, skipped"
+            raw_lot = round(icfg.lot_size * size_mult, 6)
+            lot = self.trades.snap_lot(icfg, raw_lot)
+            if lot <= 0:
+                scan["note"] = f"Tier size ×{size_mult:g} gives {raw_lot} lots — nothing to send, skipped"
                 self.scan_results[instrument] = scan
                 return
+            if abs(lot - raw_lot) > 1e-9:
+                scan["size_note"] = (f"tier ×{size_mult:g} = {raw_lot} lots, snapped to broker minimum/step → {lot}")
             sl = self.trades.calculate_stop_loss(instrument, side, entry_price, lot_size=lot,
                                                  risk_dollars=icfg.stop_loss_dollars * size_mult)
             scan["risk_dollars"] = round(abs(entry_price - sl) * lot * icfg.pip_value_per_lot, 2)

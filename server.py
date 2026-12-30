@@ -22,7 +22,7 @@ from bot_engine import (
     load_key_levels, save_key_levels,
 )
 
-APP_BUILD = "2.4.3"
+APP_BUILD = "2.5.0"
 
 app = Flask(__name__, static_folder="static")
 app.json.sort_keys = False   # keep instrument order as configured
@@ -211,6 +211,9 @@ def save_config():
                 "broker_symbol": icfg.broker_symbol,
                 "stop_mode": icfg.stop_mode,
                 "stop_loss_points": icfg.stop_loss_points,
+                "enabled": icfg.enabled,
+                "min_lot": icfg.min_lot,
+                "lot_step": icfg.lot_step,
             }
             for name, icfg in bot_config.instruments.items()
         },
@@ -364,6 +367,9 @@ def get_config():
                 "broker_symbol": icfg.broker_symbol,
                 "stop_mode": icfg.stop_mode,
                 "stop_loss_points": icfg.stop_loss_points,
+                "enabled": icfg.enabled,
+                "min_lot": icfg.min_lot,
+                "lot_step": icfg.lot_step,
             }
             for name, icfg in bot_config.instruments.items()
         },

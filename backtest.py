@@ -204,6 +204,8 @@ class Backtester:
         notes: list[str] = []
 
         for inst in p.instruments:
+            if not self.config.instruments[inst].enabled:
+                notes.append(f"{inst}: disabled in Settings — skipped"); continue
             if inst not in self.tm.instrument_ids:
                 notes.append(f"{inst}: not available at broker — skipped")
                 continue
@@ -213,7 +215,7 @@ class Backtester:
             d5 = fetch_history(self.tm, inst, "5m", p.days + 2, self._prog)
             d30 = fetch_history(self.tm, inst, "30m", p.days + 10, self._prog)
             d4 = fetch_history(self.tm, inst, "4H", p.days + 60, self._prog)
-            d1h = fetch_history(self.tm, inst, "1H", p.days + 20, self._prog) if (strategy.bias_mode in ("1h", "tiered") or strategy.require_1h_confirmation) else None
+            d1h = fetch_history(self.tm, inst, "1H", p.days + 20, self._prog) if (strategy.bias_mode in ("1h", "tiered") or (strategy.require_1h_confirmation and strategy.bias_mode != "1h")) else None
             if len(d1) < 500 or len(d5) < 100 or len(d30) < 50 or len(d4) < 30:
                 notes.append(f"{inst}: not enough history returned "
                              f"(1m={len(d1)}, 5m={len(d5)}, 30m={len(d30)}, 4H={len(d4)}) — skipped")
@@ -403,7 +405,7 @@ class Backtester:
                 if bias:
                     F["bias"] += 1
                 h1_ok = True
-                if bias and s.require_1h_confirmation and f1h is not None:
+                if bias and s.require_1h_confirmation and s.bias_mode != "1h" and f1h is not None:
                     i1h = int(np.searchsorted(t1h, ts - RES_1H, side="right")) - 1
                     h1_ok = i1h >= 25 and self.signals.check_30m_confirmation(slice_tf(f1h, i1h, 60), bias, inst, "1H")["confirmed"]
                 if bias and h1_ok:
@@ -435,8 +437,8 @@ class Backtester:
             side = "buy" if bias == "LONG" else "sell"
             raw_open = f1.opens[i + 1]
             entry = raw_open + spread / 2 if side == "buy" else raw_open - spread / 2
-            lot = round(icfg.lot_size * size_mult, 6)
-            if lot < 0.001:
+            lot = TradeManager.snap_lot(icfg, round(icfg.lot_size * size_mult, 6))
+            if lot <= 0:
                 F["skip_lot"] += 1; pending = None; continue
             sl_pts = float(icfg.stop_loss_points) if icfg.stop_mode == "points" else (icfg.stop_loss_dollars * size_mult) / (lot * pip)
             if F["sl_points_example"] is None:
