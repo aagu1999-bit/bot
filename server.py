@@ -476,7 +476,9 @@ def test_credentials():
     u = d.get("username") or bot_config.username
     p = d.get("password") or bot_config.password
     sv = d.get("server") or bot_config.server
-    env = d.get("environment") or bot_config.environment
+    env = (d.get("environment") or bot_config.environment).strip().rstrip("/")
+    if not env.startswith("http"):
+        return jsonify({"ok": False, "error": "Environment must be a full URL, e.g. https://demo.tradelocker.com"}), 400
     if not (u and p and sv):
         return jsonify({"ok": False, "error": "Email, password and server are all required"}), 400
     try:
@@ -506,7 +508,9 @@ def set_credentials():
     global CREDS_SOURCE
     d = request.json or {}
     u, p, sv = d.get("username", "").strip(), d.get("password", ""), d.get("server", "").strip()
-    env = d.get("environment") or bot_config.environment
+    env = (d.get("environment") or bot_config.environment).strip().rstrip("/")
+    if not env.startswith("http"):
+        return jsonify({"error": "Environment must be a full URL"}), 400
     if not p and bot_config.password and u == bot_config.username and sv == bot_config.server:
         p = bot_config.password   # keep existing password if the field was left blank
     if not (u and p and sv):
