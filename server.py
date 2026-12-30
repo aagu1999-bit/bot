@@ -501,10 +501,14 @@ def test_credentials():
     at = (d.get("access_token") or "").strip()
     rt = (d.get("refresh_token") or "").strip()
     aid = int(d.get("account_id") or 0)
-    use_tokens = bool(at and rt) and not d.get("password")
-    if not use_tokens and not (u and p and sv):
-        return jsonify({"ok": False, "error": "Email, password and server are all required "
-                                              "(or paste access + refresh tokens)"}), 400
+    use_tokens = (d.get("auth_mode") == "tokens") or (bool(at and rt) and not d.get("password"))
+    if use_tokens:
+        p = ""
+        if not (at and rt):
+            return jsonify({"ok": False, "error": "Paste the access token and refresh token (or the whole "
+                                                  "tlx-oidc:user JSON) to sign in with session tokens"}), 400
+    elif not (u and p and sv):
+        return jsonify({"ok": False, "error": "Email, password and server are all required"}), 400
     try:
         info = _try_broker_login(u, p, sv, env, at if use_tokens else "", rt if use_tokens else "", aid)
         info.pop("_rotated", None)
@@ -539,11 +543,16 @@ def set_credentials():
     at = (d.get("access_token") or "").strip()
     rt = (d.get("refresh_token") or "").strip()
     aid = int(d.get("account_id") or 0)
-    use_tokens = bool(at and rt) and not p
-    if not use_tokens and not p and bot_config.password and u == bot_config.username and sv == bot_config.server:
-        p = bot_config.password   # keep existing password if the field was left blank
-    if not use_tokens and not (u and p and sv):
-        return jsonify({"error": "Email, password and server are all required (or paste access + refresh tokens)"}), 400
+    use_tokens = (d.get("auth_mode") == "tokens") or (bool(at and rt) and not p)
+    if use_tokens:
+        p = ""
+        if not (at and rt):
+            return jsonify({"error": "Paste the access token and refresh token to sign in with session tokens"}), 400
+    else:
+        if not p and bot_config.password and u == bot_config.username and sv == bot_config.server:
+            p = bot_config.password   # keep existing password if the field was left blank
+        if not (u and p and sv):
+            return jsonify({"error": "Email, password and server are all required"}), 400
     try:
         info = _try_broker_login(u, p, sv, env, at if use_tokens else "", rt if use_tokens else "", aid)
     except Exception as e:
